@@ -47,6 +47,25 @@ export const DEFAULT_COURSE_PRICES: Record<string, number> = {
   'aws-cloud-practitioner-to-developer': 299,
 };
 
+
+// Firestore contains duplicate/legacy course docs (e.g. three empty
+// "Generative AI" docs course_my1* with slug
+// generative-ai-from-fundamentals-to-real-world-applications, 0 modules).
+// The bundled JSON is canonical; map every legacy id/slug to it so the
+// player never opens an empty duplicate.
+export const COURSE_SLUG_ALIASES: Record<string, string> = {
+  'generative-ai-from-fundamentals-to-real-world-applications': 'generative-ai-agentic-ai',
+  'generative-ai': 'generative-ai-agentic-ai',
+  'course_my1o0opi': 'generative-ai-agentic-ai',
+  'course_my1or8sg': 'generative-ai-agentic-ai',
+  'course_my1orhz5': 'generative-ai-agentic-ai',
+  'dbms-beginner-to-advanced': 'database-management-system',
+  'dbms': 'database-management-system',
+};
+export const resolveCourseSlug = (idOrSlug: string): string =>
+  COURSE_SLUG_ALIASES[String(idOrSlug || '').trim().toLowerCase()] || String(idOrSlug || '').trim();
+const normTitle = (t: any) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
 const fetchJsonCourseIndex = async (): Promise<ICourse[]> => {
   // Merge the bundled index with the Firebase Storage index so newly shipped
   // courses appear even before an admin syncs them to Firebase, and courses
@@ -59,7 +78,7 @@ const fetchJsonCourseIndex = async (): Promise<ICourse[]> => {
     }
   };
   try {
-    const res = await fetch('/courses-json/index.json');
+    const res = await fetch('/courses-json/index.json', { cache: 'no-cache' });
     if (res.ok) {
       const data = await res.json();
       addAll(Array.isArray(data) ? data : data?.courses || []);
@@ -81,12 +100,13 @@ const fetchJsonCourseIndex = async (): Promise<ICourse[]> => {
 const courseRichness = (c:any):number=>{const mods=Array.isArray(c?.modules)?c.modules:[];let score=mods.length*1000;for(const m of mods){const ls=Array.isArray(m?.lessons)?m.lessons:[];score+=ls.length*10000;for(const l of ls){score+=String(l?.content||l?.readingContent||'').length;}}return score;};
 const fetchJsonCourseBySlug = async (idOrSlug: string): Promise<any | null> => {
   try {
-    const rawKey = String(idOrSlug).trim();
+    const rawKey = resolveCourseSlug(String(idOrSlug).trim());
     const indexList = await fetchJsonCourseIndex();
     const matched = indexList.find(
       (c: any) =>
         String(c.id).toLowerCase() === rawKey.toLowerCase() ||
         String(c.slug).toLowerCase() === rawKey.toLowerCase() ||
+        resolveCourseSlug(String(c.slug || '')) === rawKey.toLowerCase() ||
         (rawKey === '1' && c.id === 'course_linux_101')
     );
 
@@ -110,8 +130,13 @@ const fetchJsonCourseBySlug = async (idOrSlug: string): Promise<any | null> => {
     let primary: any = null;
     for (const url of candidates) {
       try {
-        const res = await fetch(url);
-        if (res.ok) { primary = await res.json(); break; }
+        const res = await fetch(url, { cache: 'no-cache' });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          // SPA fallback returns index.html (200) for unknown slugs; only
+          // accept real course JSON with modules.
+          if (data && Array.isArray(data.modules)) { primary = data; break; }
+        }
       } catch {}
     }
     if (!primary) return null;
@@ -119,7 +144,7 @@ const fetchJsonCourseBySlug = async (idOrSlug: string): Promise<any | null> => {
     // hide bundled assessment questions: fill missing quizQuestions by
     // module/lesson position from the bundled JSON.
     try {
-      const bundledRes = await fetch(`/courses-json/${resolvedSlug}.json`);
+      const bundledRes = await fetch(`/courses-json/${resolvedSlug}.json`, { cache: 'no-cache' });
       if (bundledRes.ok) {
         const bundled = await bundledRes.json();
         if (courseRichness(bundled) > courseRichness(primary)) primary = bundled;
@@ -1673,14 +1698,24 @@ class CourseService {
           // Firestore has not been synced yet (empty collection returned 0).
           try {
             const catalog = await fetchJsonCourseIndex();
-            const seen = new Set(list.map((c: any) => String(c.slug || c.id).toLowerCase()));
             for (const entry of catalog) {
-              const key = String((entry as any).slug || entry.id).toLowerCase();
-              if (!seen.has(key)) {
-                const normalized = this.normalizeCourseToICourse(entry);
-                if (!isRemovedMockCourse(normalized)) list.push(normalized);
+              const key = resolveCourseSlug(String((entry as any).slug || entry.id)).toLowerCase();
+              const dupIdx = list.findIndex((c: any) =>
+                resolveCourseSlug(String(c.slug || c.id)).toLowerCase() === key ||
+                resolveCourseSlug(String(c.id)).toLowerCase() === key ||
+                (normTitle(c.title) && normTitle(c.title) === normTitle((entry as any).title)));
+              const normalized = this.normalizeCourseToICourse(entry);
+              if (isRemovedMockCourse(normalized)) continue;
+              if (dupIdx === -1) list.push(normalized);
+              else if (courseRichness(list[dupIdx]) <= courseRichness(normalized)) {
+                // Canonical bundled course wins over empty/stale Firestore
+                // duplicates; keep Firestore price/enrollment metadata.
+                list[dupIdx] = { ...list[dupIdx], ...normalized, price: list[dupIdx].price || normalized.price };
               }
             }
+            // Drop remaining empty duplicates of a course that has content.
+            const richTitles = new Set(list.filter((c: any) => courseRichness(c) > 0).map((c: any) => normTitle(c.title)));
+            list = list.filter((c: any) => courseRichness(c) > 0 || !richTitles.has(normTitle(c.title)));
           } catch {}
 
           if (options.search) {
@@ -1795,6 +1830,12 @@ class CourseService {
         }
 
         if (foundData && foundData.is_deleted !== true) {
+          try {
+            const jsonCourse = await fetchJsonCourseBySlug(foundData.slug || idOrSlug);
+            if (jsonCourse && courseRichness(jsonCourse) > courseRichness(foundData)) {
+              foundData = { ...foundData, ...jsonCourse, id: jsonCourse.id || foundData.id, slug: jsonCourse.slug || foundData.slug, price: foundData.price || jsonCourse.price };
+            }
+          } catch {}
           const normalized = this.normalizeCourseToICourse(foundData);
           const ver = normalized.version ?? normalized.revision;
           this.courseDetailsCache.set(idOrSlug, { data: normalized, version: ver, expiry: Date.now() + 60000 });
@@ -1828,11 +1869,16 @@ class CourseService {
       console.warn('[CourseService] Backend getCourseBySlugOrId notice:', e);
     }
 
+    try {
+      const jsonCourse = await fetchJsonCourseBySlug(idOrSlug);
+      if (jsonCourse) return this.normalizeCourseToICourse(jsonCourse);
+    } catch {}
     return null;
   }
 
   async getCourseModules(courseId: string, _forceRefresh = false, minExpectedVersion?: number): Promise<any[]> {
     if (!courseId) return [];
+    courseId = resolveCourseSlug(courseId);
     const candidates: any[] = [];
     try {
       const authHeaders = await getAuthHeadersAsync();
@@ -1845,7 +1891,7 @@ class CourseService {
         let data:any=null;
         const byId=await getDoc(doc(db,'courses',courseId));
         if(byId.exists()) data=byId.data();
-        if(!data?.modules?.length){const bySlug=await getDocs(query(collection(db,'courses'),where('slug','==',courseId))); if(!bySlug.empty) data={...data,...bySlug.docs[0].data()};}
+        if(!data?.modules?.length){const bySlug=await getDocs(query(collection(db,'courses'),where('slug','==',courseId),where('is_deleted','==',false))); if(!bySlug.empty) data={...data,...bySlug.docs[0].data()};}
         if(data?.modules?.length) candidates.push(data);
       } catch {}
     }

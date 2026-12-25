@@ -304,13 +304,14 @@ export const normalizeContextCourse = (c: any): CourseItem => {
   };
 };
 
-const COURSE_CACHE_KEY = 'shaivika_courses_cache_v2';
+const COURSE_CACHE_KEY = 'shaivika_courses_cache_v3';
 const LEGACY_CACHE_KEY = 'shaivika_courses_data';
 
 // Purge stale unversioned course cache on load
 if (typeof window !== 'undefined') {
   try {
     localStorage.removeItem(LEGACY_CACHE_KEY);
+    localStorage.removeItem('shaivika_courses_cache_v2');
   } catch {}
 }
 
