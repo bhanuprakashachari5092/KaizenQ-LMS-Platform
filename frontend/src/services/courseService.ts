@@ -78,6 +78,7 @@ const fetchJsonCourseIndex = async (): Promise<ICourse[]> => {
   return [...bySlug.values()];
 };
 
+const courseRichness = (c:any):number=>{const mods=Array.isArray(c?.modules)?c.modules:[];let score=mods.length*1000;for(const m of mods){const ls=Array.isArray(m?.lessons)?m.lessons:[];score+=ls.length*10000;for(const l of ls){score+=String(l?.content||l?.readingContent||'').length;}}return score;};
 const fetchJsonCourseBySlug = async (idOrSlug: string): Promise<any | null> => {
   try {
     const rawKey = String(idOrSlug).trim();
@@ -121,7 +122,8 @@ const fetchJsonCourseBySlug = async (idOrSlug: string): Promise<any | null> => {
       const bundledRes = await fetch(`/courses-json/${resolvedSlug}.json`);
       if (bundledRes.ok) {
         const bundled = await bundledRes.json();
-        mergeMissingQuizQuestions(primary, bundled);
+        if (courseRichness(bundled) > courseRichness(primary)) primary = bundled;
+        else mergeMissingQuizQuestions(primary, bundled);
       }
     } catch {}
     return primary;
@@ -1831,57 +1833,33 @@ class CourseService {
 
   async getCourseModules(courseId: string, _forceRefresh = false, minExpectedVersion?: number): Promise<any[]> {
     if (!courseId) return [];
-
-    // 1. Authoritative: Fetch from Backend REST API
+    const candidates: any[] = [];
     try {
       const authHeaders = await getAuthHeadersAsync();
       const queryParam = typeof minExpectedVersion === 'number' ? `?minRevision=${minExpectedVersion}` : '';
-      const res = await fetch(`${API_BASE_URL}/courses/${encodeURIComponent(courseId)}/modules${queryParam}`, {
-        headers: authHeaders,
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-          return normalizeCourseModulesForDisplay(json.data);
-        }
-      }
-    } catch (err) {
-      console.warn(`[CourseService] Backend modules fetch notice for ${courseId}:`, err);
-    }
-
-    // 2. Firestore course doc (admin-synced modules), quiz-filled from JSON
+      const res = await fetch(`${API_BASE_URL}/courses/${encodeURIComponent(courseId)}/modules${queryParam}`, { headers: authHeaders });
+      if (res.ok) { const json = await res.json(); if (json.success && Array.isArray(json.data) && json.data.length) candidates.push({modules: json.data}); }
+    } catch {}
     if (db) {
       try {
-        let data: any = null;
-        const byId = await getDoc(doc(db, 'courses', courseId));
-        if (byId.exists()) data = byId.data();
-        if (!data?.modules?.length) {
-          const bySlug = await getDocs(query(collection(db, 'courses'), where('slug', '==', courseId)));
-          if (!bySlug.empty) data = { ...data, ...bySlug.docs[0].data() };
-        }
-        if (data && Array.isArray(data.modules) && data.modules.length > 0) {
-          const jsonCourse = await fetchJsonCourseBySlug(data.slug || courseId);
-          if (jsonCourse) mergeMissingQuizQuestions(data, jsonCourse);
-          return normalizeCourseModulesForDisplay(data.modules);
-        }
-      } catch (err) {
-        console.warn(`[CourseService] Firestore modules notice for ${courseId}:`, err);
-      }
+        let data:any=null;
+        const byId=await getDoc(doc(db,'courses',courseId));
+        if(byId.exists()) data=byId.data();
+        if(!data?.modules?.length){const bySlug=await getDocs(query(collection(db,'courses'),where('slug','==',courseId))); if(!bySlug.empty) data={...data,...bySlug.docs[0].data()};}
+        if(data?.modules?.length) candidates.push(data);
+      } catch {}
     }
-
-    // 3. Static JSON fallback when backend/Firestore have no modules
     try {
-      const jsonCourse = await fetchJsonCourseBySlug(courseId);
-      if (jsonCourse && Array.isArray(jsonCourse.modules) && jsonCourse.modules.length > 0) {
-        return normalizeCourseModulesForDisplay(jsonCourse.modules);
-      }
-      const matched = DEFAULT_COURSES.find((c) => c.id === courseId || c.slug === courseId);
-      if (matched && Array.isArray(matched.modules) && matched.modules.length > 0) {
-        return normalizeCourseModulesForDisplay(matched.modules);
-      }
+      const jsonCourse=await fetchJsonCourseBySlug(courseId);
+      if(jsonCourse?.modules?.length) candidates.push(jsonCourse);
+      const matched=DEFAULT_COURSES.find((c:any)=>c.id===courseId||c.slug===courseId);
+      if(matched?.modules?.length) candidates.push(matched);
     } catch {}
-
-    return [];
+    if(!candidates.length) return [];
+    candidates.sort((a,b)=>courseRichness(b)-courseRichness(a));
+    const best=candidates[0];
+    for(const other of candidates.slice(1)) mergeMissingQuizQuestions(best, other);
+    return normalizeCourseModulesForDisplay(best.modules);
   }
 
   public async syncCourseToSupabase(course: Partial<ICourse> & { id: string }, isDelete = false): Promise<void> {
