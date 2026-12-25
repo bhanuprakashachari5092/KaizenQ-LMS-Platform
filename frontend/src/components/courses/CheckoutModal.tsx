@@ -72,7 +72,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
+  // True briefly after a coupon applies, to pulse the Enroll button.
+  const [enrollPulse, setEnrollPulse] = useState(false);
   const busyRef = useRef(false);
+  const enrollButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Latest typed code, for ignoring stale validation responses.
+  const couponCodeRef = useRef('');
+  // Last code already validated (auto or manual): never auto-validate it
+  // again, so an invalid code can't loop requests. Manual Apply still works.
+  const lastAutoValidatedRef = useRef<string | null>(null);
+  const inFlightCouponRef = useRef<string | null>(null);
+  const couponRequestSeqRef = useRef(0);
 
   // Reset state when modal opens/closes or courses change
   useEffect(() => {
@@ -85,12 +95,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setErrorMessage('');
       setIsSuccess(false);
       setSuccessMessage('');
+      setEnrollPulse(false);
+      couponCodeRef.current = '';
+      lastAutoValidatedRef.current = null;
+      inFlightCouponRef.current = null;
+      couponRequestSeqRef.current += 1;
       // Preload Razorpay Checkout script
       loadRazorpayScript();
     }
   }, [isOpen, totalPrice]);
-
-  if (!isOpen) return null;
 
   // Pricing calculations
   const rawPrice = Math.max(0, Number(totalPrice) || 0);
@@ -103,11 +116,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const primaryCourse = courses[0];
   const courseTitle = primaryCourse?.title || 'Selected Course Track';
+  const appliedCouponCode = appliedCoupon?.code ?? null;
 
-  // Handle Coupon Application (Authoritative Server Validation)
-  const handleApplyCoupon = async () => {
-    const trimmed = couponCode.trim().toUpperCase();
+  // Handle Coupon Application (Authoritative Server Validation).
+  // Called by the Apply button / Enter key, and automatically (debounced)
+  // while typing. Validation only — it never charges or enrolls by itself;
+  // the student still has to click Enroll Now / Enroll Free Now.
+  const handleApplyCoupon = async (codeOverride?: string) => {
+    const trimmed = (codeOverride ?? couponCode).trim().toUpperCase();
     if (!trimmed) return;
+    // Auto-validate and a manual Apply click for the same code = one request.
+    if (inFlightCouponRef.current === trimmed) return;
+    inFlightCouponRef.current = trimmed;
+    lastAutoValidatedRef.current = trimmed;
+    const requestSeq = ++couponRequestSeqRef.current;
 
     setIsApplyingCoupon(true);
     setCouponError('');
@@ -125,7 +147,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         user?.uid
       );
 
-      setIsApplyingCoupon(false);
+      // Stale guard: code was edited, a newer request started, or the modal
+      // reset while this request was in flight — ignore this response.
+      if (requestSeq !== couponRequestSeqRef.current) return;
+      if (couponCodeRef.current.trim().toUpperCase() !== trimmed) return;
 
       if (!result.valid) {
         setCouponError(result.message || result.error || 'Invalid or expired coupon code.');
@@ -147,17 +172,75 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       toast.success(`🎉 Coupon "${trimmed}" applied! Saved ₹${discountAmt}`);
     } catch (err: any) {
-      setIsApplyingCoupon(false);
+      if (requestSeq !== couponRequestSeqRef.current) return;
+      if (couponCodeRef.current.trim().toUpperCase() !== trimmed) return;
       setCouponError(err.message || 'Failed to validate coupon code.');
       setAppliedCoupon(null);
+    } finally {
+      if (inFlightCouponRef.current === trimmed) inFlightCouponRef.current = null;
+      // Only the latest request controls the spinner.
+      if (requestSeq === couponRequestSeqRef.current) setIsApplyingCoupon(false);
     }
   };
 
   const handleRemoveCoupon = () => {
+    couponRequestSeqRef.current += 1; // invalidate any in-flight validation
+    inFlightCouponRef.current = null;
+    lastAutoValidatedRef.current = null;
+    couponCodeRef.current = '';
     setAppliedCoupon(null);
     setCouponCode('');
     setCouponError('');
+    setIsApplyingCoupon(false);
+    setEnrollPulse(false);
   };
+
+  // Auto-identify the coupon while typing: once the (trimmed, uppercase)
+  // code reaches 4+ characters and typing pauses for ~600ms, validate it
+  // without needing an Apply click. The same code is never auto-validated
+  // twice (lastAutoValidatedRef), and an applied coupon stops this effect,
+  // so there is no validation loop. Apply button / Enter still work.
+  useEffect(() => {
+    if (!isOpen || appliedCouponCode || isLoading) return;
+    const normalized = couponCode.trim().toUpperCase();
+    if (normalized.length < 4) return;
+    if (lastAutoValidatedRef.current === normalized) return;
+    const timer = window.setTimeout(() => {
+      if (lastAutoValidatedRef.current === normalized) return;
+      void handleApplyCoupon(normalized);
+    }, 600);
+    return () => window.clearTimeout(timer);
+    // handleApplyCoupon is intentionally omitted: it is recreated each
+    // render and including it would reset the debounce on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [couponCode, isOpen, appliedCouponCode, isLoading]);
+
+  // Coupon just applied: pulse/highlight the Enroll button for a few
+  // seconds and, on mobile, scroll it into view inside the modal so the
+  // student sees the next step. No auto-enroll / auto-charge.
+  useEffect(() => {
+    if (!appliedCouponCode) {
+      setEnrollPulse(false);
+      return;
+    }
+    setEnrollPulse(true);
+    const scrollTimer = window.setTimeout(() => {
+      if (window.matchMedia('(max-width: 640px)').matches) {
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        enrollButtonRef.current?.scrollIntoView({
+          behavior: reduceMotion ? 'auto' : 'smooth',
+          block: 'nearest',
+        });
+      }
+    }, 80);
+    const pulseTimer = window.setTimeout(() => setEnrollPulse(false), 4000);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(pulseTimer);
+    };
+  }, [appliedCouponCode]);
+
+  if (!isOpen) return null;
 
   // Handle Free Enrollment Flow (Direct Firestore enrollment, No Razorpay Order)
   const handleFreeEnrollment = async () => {
@@ -621,11 +704,26 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
 
             {/* Footer Actions */}
-            <div className="p-5 sm:p-6 pt-2 pb-5 sm:pb-6 border-t border-slate-200 bg-white">
+            <div className="p-5 sm:p-6 pt-2 pb-5 sm:pb-6 border-t border-slate-200 bg-white space-y-3">
+              {isDiscountedToFree && appliedCoupon && (
+                <div
+                  role="status"
+                  className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-center space-y-0.5"
+                >
+                  <p className="text-xs font-extrabold text-emerald-800 flex items-center justify-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-emerald-600" />
+                    Coupon applied! Enroll Free Now click cheyyi
+                  </p>
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    {appliedCoupon.code} tho total ₹0 ayyindi — payment avasaram ledu.
+                  </p>
+                </div>
+              )}
               <button
+                ref={enrollButtonRef}
                 onClick={handleFreeEnrollment}
                 disabled={isLoading}
-                className="w-full py-3.5 px-6 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-extrabold text-xs tracking-wide shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/35 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={`w-full py-3.5 px-6 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-extrabold text-xs tracking-wide shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/35 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isDiscountedToFree ? 'ring-4 ring-emerald-400/70' : ''} ${enrollPulse ? 'animate-pulse' : ''}`}
               >
                 {isLoading ? (
                   <>
@@ -635,7 +733,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Confirm Enrollment</span>
+                    <span>{isDiscountedToFree ? 'Enroll Free Now' : 'Confirm Enrollment'}</span>
                   </>
                 )}
               </button>
@@ -728,18 +826,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="text"
                     value={couponCode}
                     onChange={(e) => {
-                      setCouponCode(e.target.value);
+                      const next = e.target.value.toUpperCase();
+                      couponCodeRef.current = next;
+                      setCouponCode(next);
                       setCouponError('');
                     }}
                     placeholder="Enter code (e.g. KAIZENQ1)"
                     aria-label="Coupon code"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleApplyCoupon(); } }}
-                    disabled={Boolean(appliedCoupon) || isApplyingCoupon || isLoading}
+                    // Not disabled while auto-checking: disabling would drop
+                    // focus and close the mobile keyboard mid-typing.
+                    disabled={Boolean(appliedCoupon) || isLoading}
                     className="flex-1 min-w-0 px-3.5 py-3 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 uppercase transition-all font-mono placeholder:text-slate-400 disabled:bg-slate-100 disabled:opacity-70"
                   />
                   <button
                     type="button"
-                    onClick={handleApplyCoupon}
+                    onClick={() => void handleApplyCoupon()}
                     disabled={!couponCode.trim() || Boolean(appliedCoupon) || isApplyingCoupon || isLoading}
                     className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs shrink-0"
                   >
@@ -757,10 +862,32 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </p>
                 )}
 
-                {appliedCoupon && (
-                  <p className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" /> Coupon {appliedCoupon.code} applied successfully!
+                {isApplyingCoupon && !appliedCoupon && (
+                  <p role="status" className="text-[11px] text-indigo-600 font-semibold flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Coupon check chestunnam…
                   </p>
+                )}
+
+                {!appliedCoupon && !isApplyingCoupon && !couponError && (
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Code enter cheyyi — automatic ga check chestam, Apply click avasaram ledu.
+                  </p>
+                )}
+
+                {appliedCoupon && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 space-y-0.5"
+                  >
+                    <p className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                      Coupon applied! Enroll Now click cheyyi
+                    </p>
+                    <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      {appliedCoupon.code} applied successfully — ₹{discountAmount} save ayyindi. Total ippudu ₹{effectivePrice}.
+                    </p>
+                  </div>
                 )}
               </div>
 
@@ -776,9 +903,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             {/* Footer Actions */}
             <div className="p-5 sm:p-6 pt-2 pb-5 sm:pb-6 border-t border-slate-200 bg-white space-y-3">
               <button
+                ref={enrollButtonRef}
                 onClick={handleRazorpayCheckout}
                 disabled={isLoading}
-                className="w-full py-3.5 px-6 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs tracking-wide shadow-lg shadow-blue-600/20 hover:shadow-blue-600/35 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={`w-full py-3.5 px-6 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs tracking-wide shadow-lg shadow-blue-600/20 hover:shadow-blue-600/35 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${appliedCoupon ? 'ring-4 ring-emerald-400/70' : ''} ${enrollPulse ? 'animate-pulse' : ''}`}
               >
                 {isLoading ? (
                   <>
@@ -788,7 +916,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 ) : (
                   <>
                     <CreditCard className="w-4 h-4" />
-                    <span>Pay with Razorpay (₹{effectivePrice})</span>
+                    <span>{appliedCoupon ? `Enroll Now — Pay ₹${effectivePrice}` : `Pay with Razorpay (₹${effectivePrice})`}</span>
                   </>
                 )}
               </button>

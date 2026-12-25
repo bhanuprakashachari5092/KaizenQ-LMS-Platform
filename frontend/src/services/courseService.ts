@@ -2296,7 +2296,6 @@ class CourseService {
       (r) => r.courseId === courseId || r.courseId === targetCourse?.id || r.courseId === targetCourse?.slug
     );
     const alreadyLocal = existingIndex !== -1;
-    let isNewEnrollment = false; // email/notification only on first enrollment
     // NOTE: do not early-return when only localStorage has the record — a
     // previous Firestore write may have failed, and admin/other devices
     // would never see this enrollment. Always ensure the Firestore doc below.
@@ -2346,6 +2345,12 @@ class CourseService {
           if (db && (existingRow.lifetime_access !== true || !existingRow.user_name || existingRow.amount == null)) {
             try {
               await setDoc(doc(db, 'enrollments', `${userId}_${resolvedCourseId}`), {
+                // user_id/course_id included: if this merge creates the doc
+                // (legacy enrollment under another id), the email API's
+                // ownership check needs user_id or it 404s and no mail sends.
+                user_id: userId,
+                course_id: resolvedCourseId,
+                course_slug: target?.slug || courseId,
                 lifetime_access: true,
                 access_expires_at: null,
                 user_name: existingRow.user_name || userMeta?.name || null,
@@ -2361,7 +2366,6 @@ class CourseService {
           );
           this.saveStoredEnrollments(allNow);
         } else {
-          isNewEnrollment = true;
           await setDoc(
             doc(db, 'enrollments', `${userId}_${resolvedCourseId}`),
             {
@@ -2432,13 +2436,15 @@ class CourseService {
       console.warn('[CourseService] Firestore enrollment sync notice:', fsEnrollErr);
     }
 
-    // Enrollment confirmation email: ONLY on first enrollment (dedupe also
-    // enforced server-side by enrollment id). Re-opening/syncing an enrolled
-    // course must never re-send. Endpoint queues the mail if Resend is unset.
-    if (isNewEnrollment) {
+    // Enrollment confirmation email: trigger on every enrollCourse call
+    // (checkout only, not course-open). Server dedupes by enrollment id
+    // once sent, and RETRIES a pending/failed queue doc — so gating this
+    // on isNewEnrollment would strand mail queued before RESEND_API_KEY /
+    // domain verification was set up, with no later trigger to retry it.
+    if (userId && userId !== 'default_student') {
       try {
-        let recipientEmail = userMeta?.email;
-        let studentName = userMeta?.name;
+        let recipientEmail = userMeta?.email || firebaseAuth?.currentUser?.email || undefined;
+        let studentName = userMeta?.name || firebaseAuth?.currentUser?.displayName || undefined;
         if (!recipientEmail || !studentName) {
           try {
             const rawUser = localStorage.getItem('shaivika_user');
@@ -2450,19 +2456,28 @@ class CourseService {
           } catch {}
         }
         const token = await firebaseAuth?.currentUser?.getIdToken().catch(() => undefined);
-        if (recipientEmail && token) {
+        // Server sends to the token's email, so don't gate on recipientEmail.
+        if (token) {
           const resolvedCourseId = target?.id || courseId;
-          void fetch('/api/email/enrollment-confirmation', {
+          // Awaited (+ keepalive) so navigating away can't cancel the send;
+          // failure only logs, it must never fail the enrollment itself.
+          const mailRes = await fetch('/api/email/enrollment-confirmation', {
             method: 'POST',
+            keepalive: true,
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify({
               enrollmentId: `${userId}_${resolvedCourseId}`,
               courseId: resolvedCourseId,
               courseSlug: target?.slug || courseId,
               courseTitle: userMeta?.courseTitle || target?.title || 'KaizenQ course',
-              studentName: studentName || recipientEmail.split('@')[0],
+              studentName: studentName || recipientEmail?.split('@')[0] || 'Student',
             }),
-          }).catch(() => {});
+          });
+          if (!mailRes.ok) {
+            console.warn('[CourseService] Enrollment email endpoint HTTP', mailRes.status, await mailRes.text().catch(() => ''));
+          }
+        } else {
+          console.warn('[CourseService] Enrollment email skipped: no Firebase ID token');
         }
       } catch (emailErr) {
         console.warn('[CourseService] Course enrollment email notification failed:', emailErr);

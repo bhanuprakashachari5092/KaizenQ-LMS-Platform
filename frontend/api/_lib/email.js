@@ -79,3 +79,71 @@ export function emailShell({ preheader = '', heading, bodyHtml }) {
 export function emailParagraph(html, align = 'center') {
   return `<p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;color:#333a4a;text-align:${align};">${html}</p>`;
 }
+
+/**
+ * Resend sender resolution.
+ *
+ * Without a verified domain Resend only lets you send from
+ * onboarding@resend.dev, and ONLY to the email address that owns the
+ * Resend account — sends to students are rejected (HTTP 403). So the
+ * onboarding sender is a test-only fallback, never a production sender.
+ * To mail all students: verify kaizenq.in in Resend (Domains → Add
+ * Domain → add the DKIM/SPF DNS records it shows → wait for Verified),
+ * then set CERTIFICATE_FROM_EMAIL="KaizenQ <hello@kaizenq.in>" in Vercel
+ * (Production) and redeploy.
+ */
+export const RESEND_ONBOARDING_FROM = 'KaizenQ <onboarding@resend.dev>';
+
+export function resolveSender(env = process.env) {
+  const raw = String(env.ENROLLMENT_FROM_EMAIL || env.CERTIFICATE_FROM_EMAIL || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  if (!raw) return { from: RESEND_ONBOARDING_FROM, isOnboardingSender: true, configured: false };
+  // Accept a bare address ("hello@kaizenq.in") as well as "KaizenQ <hello@kaizenq.in>".
+  const from = raw.includes('<') ? raw : `KaizenQ <${raw}>`;
+  return { from, isOnboardingSender: /onboarding@resend\.dev/i.test(from), configured: true };
+}
+
+/**
+ * Send one mail via Resend. Never throws: returns
+ * { ok, httpStatus, id, error, errorName, from, isOnboardingSender,
+ *   domainNotVerified, skipped } so callers can queue/log the real reason
+ * instead of losing it behind a bare HTTP status.
+ */
+export async function sendResendEmail({ to, subject, html, text }, env = process.env) {
+  const { from, isOnboardingSender } = resolveSender(env);
+  const base = { from, isOnboardingSender, domainNotVerified: false };
+  if (!env.RESEND_API_KEY) {
+    return { ...base, ok: false, skipped: 'RESEND_API_KEY not set', httpStatus: null, error: 'RESEND_API_KEY not set' };
+  }
+  let res;
+  try {
+    res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, html, text }),
+    });
+  } catch (err) {
+    return { ...base, ok: false, httpStatus: null, error: `Resend request failed: ${err?.message || err}` };
+  }
+  const rawBody = await res.text().catch(() => '');
+  let data = null;
+  try { data = rawBody ? JSON.parse(rawBody) : null; } catch { /* keep rawBody */ }
+  if (res.ok) return { ...base, ok: true, httpStatus: res.status, id: data?.id || null, error: null };
+  const error = String(data?.message || rawBody || `Resend HTTP ${res.status}`).slice(0, 500);
+  const domainNotVerified =
+    (isOnboardingSender && res.status === 403)
+    || /domain is not verified|verify (a|your) domain|only send.*(own|account)|testing emails/i.test(error);
+  return {
+    ...base,
+    ok: false,
+    httpStatus: res.status,
+    id: null,
+    error,
+    errorName: data?.name || null,
+    domainNotVerified,
+  };
+}

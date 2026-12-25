@@ -421,6 +421,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
     !(initialCode !== undefined && initialLanguage && SUPPORTED_LANGUAGES[initialLanguage])
   );
   const [detectionUncertain, setDetectionUncertain] = useState<boolean>(false);
+  const [mismatchDismissedFor, setMismatchDismissedFor] = useState<string>('');
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
   const [problemLanguage, setProblemLanguage] = useState<string>('python');
   const [problemCodes, setProblemCodes] = useState<Record<string, string>>(() => {
@@ -1648,7 +1649,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
   return (
     <div
       ref={rootRef}
-      className={`kq-ide-root relative w-full h-[100dvh] flex flex-col select-none overflow-hidden ${
+      className={`kq-ide-root relative w-full max-w-[100dvw] h-[100dvh] flex flex-col select-none overflow-hidden ${
         isDark ? 'is-dark' : ''
       }`}
     >
@@ -1666,7 +1667,11 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
         />
       </div>
 
-      {/* 1. Top Bar */}
+      {/* 1. Top Bar — on mobile let it wrap to a second row instead of
+          overlapping (logo over Run) or cutting controls off. Direct-child
+          selectors target WorkspaceTopBar's root without editing that file;
+          overflow stays visible so its language dropdown is not clipped. */}
+      <div className="relative z-30 shrink-0 min-w-0 max-w-full max-md:[&>*]:h-auto max-md:[&>*]:min-h-11 max-md:[&>*]:flex-wrap max-md:[&>*]:gap-x-2 max-md:[&>*]:gap-y-1 max-md:[&>*]:px-2 max-md:[&>*]:py-1.5 max-md:[&_*]:min-w-0 max-md:[&_button]:shrink-0 max-md:[&_img]:max-h-6 max-md:[&_img]:w-auto max-md:[&_h1]:hidden">
       <WorkspaceTopBar
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
@@ -1697,24 +1702,89 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
         onSelectAutoDetect={handleAutoDetectEnable}
         onSelectLanguage={handleManualLanguageChange}
       />
+      </div>
+
+      {/* Mobile action bar: language + Run/Stop + Submit always fit and stay
+          reachable on small screens, whatever the top bar wraps to. */}
+      <div
+        className={`md:hidden relative z-20 shrink-0 flex items-center gap-2 px-2 py-1.5 border-b ${
+          isDark ? 'bg-[#0b1120] border-slate-800' : 'bg-white border-slate-200'
+        }`}
+      >
+        <label className="sr-only" htmlFor="kq-mobile-language">Language</label>
+        <select
+          id="kq-mobile-language"
+          value={autoDetect ? 'auto' : currentLanguage}
+          onChange={(e) =>
+            e.target.value === 'auto'
+              ? handleAutoDetectEnable()
+              : handleManualLanguageChange(e.target.value)
+          }
+          className={`h-9 min-w-0 flex-1 basis-0 max-w-[40%] truncate rounded-lg border px-2 text-xs font-semibold cursor-pointer focus:outline-none focus:border-[#38bdf8] ${
+            isDark
+              ? 'bg-slate-900 border-white/15 text-slate-100'
+              : 'bg-slate-50 border-slate-300 text-slate-900'
+          }`}
+        >
+          <option value="auto">Auto ({currentLangObj.name})</option>
+          {allLanguages.map((lang) => (
+            <option key={lang.key} value={lang.key}>
+              {lang.name}
+            </option>
+          ))}
+        </select>
+        {isRunning ? (
+          <button
+            type="button"
+            onClick={handleStopRun}
+            className="h-9 flex-1 basis-0 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold cursor-pointer active:scale-[0.98] transition-transform"
+          >
+            <Square className="w-3.5 h-3.5 shrink-0" />
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleRunClick}
+            disabled={isSubmitting}
+            className="h-9 flex-1 basis-0 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white text-sm font-bold cursor-pointer active:scale-[0.98] transition-transform"
+          >
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            Run
+          </button>
+        )}
+        {workspaceMode === 'problem' && (
+          <button
+            type="button"
+            onClick={handleSubmitClick}
+            disabled={isSubmitting || isRunning}
+            className="h-9 flex-1 basis-0 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold cursor-pointer active:scale-[0.98] transition-transform"
+          >
+            {isSubmitting && <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}
+            <span className="truncate">{isSubmitting ? 'Judging' : 'Submit'}</span>
+          </button>
+        )}
+      </div>
 
       {detectionUncertain && autoDetect && (
         <div
-          className={`relative z-20 px-3 sm:px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-b ${
+          className={`relative z-20 shrink-0 px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs flex items-center justify-between gap-2 border-b ${
             isDark
               ? 'bg-amber-500/15 border-amber-500/30 text-amber-200'
               : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <span>
-            Auto-detect is uncertain for this snippet (keeping <strong>{currentLangObj.name}</strong>). Please select a language from the top bar.
+          <span className="min-w-0 truncate sm:whitespace-normal">
+            Auto-detect uncertain (keeping <strong>{currentLangObj.name}</strong>)
+            <span className="hidden sm:inline">. Please select a language from the top bar.</span>
           </span>
           <button
             type="button"
             onClick={() => setDetectionUncertain(false)}
-            className="text-xs font-semibold hover:underline cursor-pointer shrink-0"
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md hover:bg-black/10 cursor-pointer"
+            aria-label="Dismiss auto-detect notice"
           >
-            Dismiss
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
@@ -1723,7 +1793,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
       <div
         role="tablist"
         aria-label="Mobile workspace panels"
-        className={`md:hidden relative z-20 h-10 px-2 flex items-center gap-1 border-b shrink-0 ${
+        className={`md:hidden relative z-20 min-h-11 px-2 py-1 flex items-center gap-1.5 border-b shrink-0 ${
           isDark ? 'bg-[#0b1120] border-slate-800' : 'bg-slate-50 border-slate-200'
         }`}
       >
@@ -1742,7 +1812,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               aria-selected={active}
               type="button"
               onClick={() => setMobilePane(pane.id)}
-              className={`flex-1 h-7 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`flex-1 basis-0 min-w-0 h-9 px-1 truncate rounded-lg text-[13px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 active
                   ? 'bg-[#0284c7] text-white'
                   : isDark
@@ -1750,22 +1820,25 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {pane.label}
+              <span className="truncate">{pane.label}</span>
+              {pane.id === 'output' && errorDetailText && !isWaitingForInput && (
+                <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-rose-500" aria-label="has errors" />
+              )}
             </button>
           );
         })}
       </div>
 
       {/* Mobile/Tablet Language Mismatch Banner */}
-      {languageMismatch && (
+      {languageMismatch && mismatchDismissedFor !== `${languageMismatch.languageKey}:${currentLanguage}` && (
         <div
-          className={`xl:hidden relative z-20 px-3 py-1.5 text-[11px] flex items-center justify-between gap-2 border-b ${
+          className={`xl:hidden relative z-20 shrink-0 px-2.5 py-1 text-[11px] flex items-center justify-between gap-1.5 border-b ${
             isDark
               ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
               : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <span className="truncate">
+          <span className="min-w-0 truncate">
             Code looks like <strong>{languageMismatch.name}</strong>
           </span>
           <button
@@ -1774,9 +1847,19 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               handleManualLanguageChange(languageMismatch.languageKey);
               setAutoDetect(true);
             }}
-            className="shrink-0 font-bold text-[#38bdf8] hover:underline cursor-pointer"
+            className="h-7 shrink-0 px-2 rounded-md font-bold text-[#38bdf8] hover:underline cursor-pointer"
           >
-            Switch to {languageMismatch.name}
+            Switch<span className="hidden sm:inline"> to {languageMismatch.name}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setMismatchDismissedFor(`${languageMismatch.languageKey}:${currentLanguage}`)
+            }
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md hover:bg-black/10 cursor-pointer"
+            aria-label="Dismiss language suggestion"
+          >
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
@@ -1784,7 +1867,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
       {/* First-time Onboarding Tip */}
       {showOnboarding && (
         <div
-          className={`relative z-20 px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs flex items-center justify-between gap-2 border-b ${
+          className={`relative z-20 shrink-0 px-2.5 sm:px-4 py-1 sm:py-2 text-[11px] sm:text-xs flex items-center justify-between gap-2 border-b ${
             isDark
               ? 'bg-[#0284c7]/15 border-[#38bdf8]/25 text-sky-200'
               : 'bg-sky-50 border-sky-200 text-sky-900'
@@ -1807,7 +1890,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               localStorage.setItem(ONBOARD_KEY, '1');
               setShowOnboarding(false);
             }}
-            className="shrink-0 px-2 py-0.5 rounded font-semibold hover:underline cursor-pointer"
+            className="h-7 shrink-0 px-2 rounded-md font-semibold hover:underline cursor-pointer"
           >
             Got it
           </button>
@@ -2008,23 +2091,23 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
         >
           {/* Open File Tabs + Editor Toolbar */}
           <div
-            className={`h-9 flex items-center justify-between border-b backdrop-blur-xl shrink-0 ${
+            className={`min-h-9 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-1 border-b backdrop-blur-xl shrink-0 ${
               workspaceMode === 'problem' && mobilePane === 'output' ? 'hidden md:flex' : 'flex'
             } ${
               isDark ? 'bg-slate-900/45 border-white/10' : 'bg-white/60 border-slate-200/80'
             }`}
           >
-            <div className="flex items-center overflow-x-auto h-full no-scrollbar">
+            <div className="flex items-center overflow-x-auto min-w-0 flex-1 h-9 no-scrollbar">
               {workspaceMode === 'problem' ? (
                 <div
-                  className={`h-full px-3.5 flex items-center gap-2 text-xs font-medium border-r shrink-0 transition-all ${
+                  className={`h-full px-2.5 sm:px-3.5 flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 font-medium border-r shrink-0 transition-all ${
                     isDark
                       ? 'bg-slate-950/65 text-white border-t-2 border-t-[#38bdf8] border-r-white/10'
                       : 'bg-white/95 text-slate-950 border-t-2 border-t-[#0284c7] border-r-slate-200'
                   }`}
                 >
                   <LanguageLogo langKey={currentLanguage} size="sm" />
-                  <span>{currentFileName}</span>
+                  <span className="max-w-[38vw] sm:max-w-none truncate">{currentFileName}</span>
                   {autoDetect && (
                     <span className="px-1.5 py-0.5 rounded bg-[#0284c7]/15 text-[#0284c7] text-[9px] font-bold uppercase tracking-wide">
                       Auto
@@ -2037,7 +2120,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                     <button
                       type="button"
                       onClick={openSaveAsModal}
-                      className={`h-full px-3.5 flex items-center gap-2 text-xs font-medium border-r cursor-pointer shrink-0 transition-all ${
+                      className={`h-full px-2.5 sm:px-3.5 flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 font-medium border-r cursor-pointer shrink-0 transition-all ${
                         isDark
                           ? 'bg-slate-950/65 text-white border-t-2 border-t-[#38bdf8] border-r-white/10'
                           : 'bg-white/95 text-slate-950 border-t-2 border-t-[#0284c7] border-r-slate-200'
@@ -2060,7 +2143,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                       <div
                         key={file.id}
                         onClick={() => setActiveFileId(file.id)}
-                        className={`h-full px-3.5 flex items-center gap-2 text-xs font-medium border-r cursor-pointer shrink-0 transition-all ${
+                        className={`h-full px-2.5 sm:px-3.5 flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 font-medium border-r cursor-pointer shrink-0 transition-all ${
                           isTabActive
                             ? isDark
                               ? 'bg-slate-950/65 text-white border-t-2 border-t-[#38bdf8] border-r-white/10'
@@ -2071,7 +2154,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                         }`}
                       >
                         <LanguageLogo langKey={file.language} size="sm" />
-                        <span>{file.name}</span>
+                        <span className="max-w-[30vw] sm:max-w-none truncate">{file.name}</span>
                         <button
                           type="button"
                           onClick={(e) => handleCloseTab(e, file.id)}
@@ -2098,7 +2181,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1 pr-1.5 sm:pr-2 text-[10px] shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-1 pr-1.5 sm:pr-2 text-[10px] shrink-0 ml-auto">
               {workspaceMode === 'free' && (
                 <button
                   type="button"
@@ -2130,7 +2213,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               >
                 A-
               </button>
-              <span className={`font-mono ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{fontSize}px</span>
+              <span className={`hidden min-[400px]:inline font-mono ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{fontSize}px</span>
               <button
                 type="button"
                 onClick={() => setFontSize((s) => Math.min(22, s + 1))}
@@ -2158,7 +2241,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               <button
                 type="button"
                 onClick={() => setShowShortcutsModal(true)}
-                className={`p-1 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0284c7] ${
+                className={`hidden sm:block p-1 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0284c7] ${
                   isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-950 hover:bg-slate-200/70'
                 }`}
                 title="Keyboard Shortcuts"
@@ -2170,7 +2253,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className={`p-1 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0284c7] ${
+                className={`hidden sm:block p-1 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0284c7] ${
                   isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-950 hover:bg-slate-200/70'
                 }`}
                 title="Toggle Fullscreen"
@@ -2256,11 +2339,11 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
             }`}
           >
             <div
-              className={`h-9 px-2.5 sm:px-3.5 flex items-center justify-between gap-2 border-b shrink-0 ${
+              className={`min-h-10 sm:h-9 px-1.5 sm:px-3.5 py-0.5 sm:py-0 flex items-center justify-between gap-1 sm:gap-2 border-b shrink-0 ${
                 isDark ? 'border-white/10 bg-[#0b1120]' : 'border-slate-200 bg-slate-50/90'
               }`}
             >
-              <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider overflow-x-auto no-scrollbar whitespace-nowrap">
+              <div className="flex items-center gap-0.5 sm:gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide sm:tracking-wider overflow-x-auto min-w-0 flex-1 no-scrollbar whitespace-nowrap">
                 {workspaceMode === 'problem' && (
                   <>
                     <button
@@ -2269,7 +2352,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                         setActiveBottomTab('testcases');
                         setTerminalOpen(true);
                       }}
-                      className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                      className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                         activeBottomTab === 'testcases'
                           ? 'border-[#0284c7] text-[#0284c7] bg-[#0284c7]/10'
                           : isDark
@@ -2287,7 +2370,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                         setActiveBottomTab('result');
                         setTerminalOpen(true);
                       }}
-                      className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                      className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                         activeBottomTab === 'result'
                           ? 'border-[#0284c7] text-[#0284c7] bg-[#0284c7]/10'
                           : isDark
@@ -2307,7 +2390,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                     setActiveBottomTab('output');
                     setTerminalOpen(true);
                   }}
-                  className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                     activeBottomTab === 'output'
                       ? 'border-[#0284c7] text-[#0284c7] bg-[#0284c7]/10'
                       : isDark
@@ -2325,7 +2408,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                     setActiveBottomTab('errors');
                     setTerminalOpen(true);
                   }}
-                  className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                     activeBottomTab === 'errors'
                       ? 'border-rose-500 text-rose-500 bg-rose-500/10'
                       : isDark
@@ -2344,7 +2427,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                     setActiveBottomTab('flow');
                     setTerminalOpen(true);
                   }}
-                  className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                     activeBottomTab === 'flow'
                       ? 'border-violet-500 text-violet-500 bg-violet-500/10'
                       : isDark
@@ -2397,7 +2480,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                     setActiveBottomTab('stdin');
                     setTerminalOpen(true);
                   }}
-                  className={`px-2.5 py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                  className={`px-2 sm:px-2.5 py-2 sm:py-1.5 rounded-md border-b-2 cursor-pointer inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors ${
                     activeBottomTab === 'stdin'
                       ? 'border-indigo-500 text-indigo-500 bg-indigo-500/10'
                       : isDark
@@ -2445,7 +2528,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
                 <button
                   type="button"
                   onClick={() => setAutoClearConsole((v) => !v)}
-                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition-colors cursor-pointer ${
+                  className={`hidden sm:block px-2 py-0.5 rounded-md border text-[10px] font-semibold transition-colors cursor-pointer ${
                     autoClearConsole
                       ? 'bg-[#0284c7]/15 border-[#0284c7]/50 text-[#0284c7]'
                       : isDark
@@ -2483,7 +2566,7 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
             {terminalOpen && (
               <div
                 ref={terminalScrollRef}
-                className="flex-1 overflow-y-auto p-3.5 pb-4 font-['JetBrains_Mono','Fira_Code',monospace] text-xs select-text"
+                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3.5 pb-4 font-['JetBrains_Mono','Fira_Code',monospace] text-xs select-text"
               >
                 {activeBottomTab === 'testcases' ? (
                   <div className="space-y-3 font-sans">
@@ -3237,11 +3320,11 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
 
       {/* 3. Status Bar */}
       <footer
-        className={`relative z-10 h-6 px-3.5 flex items-center justify-between text-[10px] border-t backdrop-blur-xl shrink-0 ${
+        className={`relative z-10 min-h-6 px-2.5 sm:px-3.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:py-0 sm:pb-0 sm:h-6 flex items-center justify-between gap-2 text-[10px] border-t backdrop-blur-xl shrink-0 ${
           isDark ? 'bg-slate-900/80 border-white/10 text-slate-400' : 'bg-white/85 border-slate-200 text-slate-600'
         }`}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <span
             className={`inline-flex items-center gap-1 font-bold ${
               runStateLabel === 'Success'
@@ -3268,8 +3351,9 @@ export const ProfessionalIDE: React.FC<ProfessionalIDEProps> = ({
           <span className="shrink-0">
             Ln {cursorPos.line}, Col {cursorPos.col}
           </span>
-          <span className="font-semibold text-[#38bdf8] truncate max-w-[125px] sm:max-w-none">
-            {currentLangObj.name} ({currentLangObj.version})
+          <span className="font-semibold text-[#38bdf8] truncate max-w-[34vw] sm:max-w-none">
+            {currentLangObj.name}
+            <span className="hidden sm:inline"> ({currentLangObj.version})</span>
           </span>
         </div>
       </footer>
