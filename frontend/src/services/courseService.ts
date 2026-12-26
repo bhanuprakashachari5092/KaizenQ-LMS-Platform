@@ -2506,76 +2506,139 @@ class CourseService {
     };
   }
 
-  async getEnrolledCourses(userId = 'default_student'): Promise<ICourse[]> {
+  async getEnrolledCourses(userId = 'default_student', userEmail?: string | null): Promise<ICourse[]> {
     const allEnrollments = this.getStoredEnrollments();
     const recordMap = new Map<string, EnrollmentRecord>();
-    (allEnrollments[userId] || []).forEach((r) => recordMap.set(r.courseId, r));
+    const mergeRecord = (courseKey: any, progress: any, enrolledAt?: any) => {
+      const cId = String(courseKey || '').trim();
+      if (!cId) return;
+      const prev = recordMap.get(cId);
+      recordMap.set(cId, {
+        courseId: cId,
+        progress: Math.max(clampProgressPercent(prev?.progress), clampProgressPercent(progress)),
+        enrolledAt: prev?.enrolledAt || enrolledAt || new Date().toISOString(),
+      });
+    };
+    (allEnrollments[userId] || []).forEach((r) => mergeRecord(r.courseId, r.progress, r.enrolledAt));
 
-    // Hydrate user's enrollments from Cloud Firestore (`enrollments`)
+    // Local checkpoints prove enrollment too (admin/instructor bypass and
+    // certificate-claim backfill can leave progress without an enrollment
+    // doc). Scan this student's checkpoint keys.
+    try {
+      const prefix = `${this.checkpointKey}_`;
+      const suffix = `_${userId}`;
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(prefix) || !key.endsWith(suffix)) continue;
+        const courseKey = key.slice(prefix.length, -suffix.length);
+        const cp = this.getCourseCheckpoint(courseKey, userId);
+        if (cp) mergeRecord(cp.courseId || courseKey, cp.progressPercent);
+      }
+    } catch {}
+
     if (db && userId && userId !== 'default_student') {
-      try {
-        const snap = await getDocs(query(collection(db, 'enrollments'), where('user_id', '==', userId)));
-        if (!snap.empty) {
-          snap.docs.forEach((d) => {
-            const row = d.data() as any;
-            const cId = row.course_id || row.course_slug;
-            if (cId) {
-              const rowProgress = clampProgressPercent(
-                row.progress ?? row.progressPercentage ?? row.progress_percentage
-              );
-              const prevRecord = recordMap.get(cId);
-              recordMap.set(cId, {
-                courseId: cId,
-                progress: Math.max(clampProgressPercent(prevRecord?.progress), rowProgress),
-                enrolledAt: row.enrolled_at || new Date().toISOString(),
-              });
-              // Hydrate the local checkpoint from the server copy so the
-              // dashboard, profile and player resume correctly on a new
-              // device (50% on the old phone = 50% + same lesson here).
-              const localCp = this.getCourseCheckpoint(String(cId), userId);
-              if (rowProgress > 0 || (Array.isArray(row.completed_subtopics) && row.completed_subtopics.length)) {
-                const completedSubtopics = uniqStrings([
-                  ...(localCp?.completedSubtopics || []),
-                  ...(Array.isArray(row.completed_subtopics) ? row.completed_subtopics : []),
-                ]);
-                localStorage.setItem(`${this.checkpointKey}_${cId}_${userId}`, JSON.stringify({
-                  courseId: String(cId),
-                  progressPercent: Math.max(rowProgress, clampProgressPercent(localCp?.progressPercent)),
-                  lastModuleIdx: row.last_module_idx != null ? Math.max(0, Number(row.last_module_idx) || 0) : (localCp?.lastModuleIdx || 0),
-                  lastLessonIdx: row.last_lesson_idx != null ? Math.max(0, Number(row.last_lesson_idx) || 0) : (localCp?.lastLessonIdx || 0),
-                  lastSubtopicIdx: row.last_subtopic_idx != null ? Math.max(0, Number(row.last_subtopic_idx) || 0) : (localCp?.lastSubtopicIdx || 0),
-                  lastSubtopicTitle: row.last_subtopic_title || localCp?.lastSubtopicTitle,
-                  lastLessonId: row.last_lesson_id || localCp?.lastLessonId,
-                  lastSubtopicId: row.last_subtopic_id || localCp?.lastSubtopicId,
-                  completedSubtopics,
-                  completedModules: localCp?.completedModules || [],
-                  inProgressSubtopics: localCp?.inProgressSubtopics || [],
-                  lastUpdated: row.progress_updated_at || localCp?.lastUpdated || new Date().toISOString(),
-                }));
-              }
-            }
-          });
-          allEnrollments[userId] = Array.from(recordMap.values());
-          this.saveStoredEnrollments(allEnrollments);
+      const email = String(userEmail || '').trim().toLowerCase();
+      const rowCourseKey = (row: any) =>
+        row.course_slug || row.course_id || row.courseId || row.courseSlug || row.slug ||
+        // Doc id is `${uid}_${courseKey}` for learning_progress/certificates.
+        (typeof row.__docId === 'string' && row.__docId.startsWith(`${userId}_`)
+          ? row.__docId.slice(userId.length + 1) : '');
+      const rowProgress = (row: any) => clampProgressPercent(
+        row.progress ?? row.progressPercentage ?? row.progress_percentage ?? row.progressPercent);
+      const uidOf = (row: any) => String(row.user_id || row.userId || row.student_id || row.studentId || '');
+      const queryRows = async (coll: string, field: string, value: string) => {
+        try {
+          const snap = await getDocs(query(collection(db, coll), where(field, '==', value)));
+          return snap.docs.map((d) => ({ ...(d.data() as any), __docId: d.id }));
+        } catch { return [] as any[]; }
+      };
+      // Enrollments may be keyed by uid (several field spellings) or only by
+      // email; learning_progress/certificates exist even when the enrollment
+      // doc is missing (admin bypass, claim backfill). Merge all sources —
+      // previously only enrollments.user_id was read, so a student with 3
+      // certificates saw 0 enrolled / 0% on the dashboard.
+      const [enrollRows, progressRows, certRows] = await Promise.all([
+        Promise.all([
+          ...['user_id', 'userId', 'student_id', 'studentId'].map((f) => queryRows('enrollments', f, userId)),
+          ...(email ? ['user_email', 'student_email', 'email'].map((f) => queryRows('enrollments', f, email)) : []),
+        ]).then((r) => r.flat()),
+        Promise.all(['user_id', 'userId', 'student_id', 'studentId']
+          .map((f) => queryRows('learning_progress', f, userId))).then((r) => r.flat()),
+        Promise.all(['studentId', 'user_id', 'student_id', 'userId']
+          .map((f) => queryRows('certificates', f, userId))).then((r) => r.flat()),
+      ]);
+
+      const seenDocs = new Set<string>();
+      for (const row of enrollRows) {
+        if (seenDocs.has(`e:${row.__docId}`)) continue;
+        seenDocs.add(`e:${row.__docId}`);
+        // Email-matched row belonging to a different uid is not ours.
+        const owner = uidOf(row);
+        if (owner && owner !== userId) continue;
+        if (['cancelled', 'canceled', 'refunded', 'revoked'].includes(String(row.status || '').toLowerCase())) continue;
+        const cId = rowCourseKey(row);
+        if (!cId) continue;
+        mergeRecord(cId, rowProgress(row), row.enrolled_at || row.enrolledAt);
+        // Hydrate local checkpoint so player/dashboard resume on new device.
+        const localCp = this.getCourseCheckpoint(String(cId), userId);
+        if (rowProgress(row) > 0 || (Array.isArray(row.completed_subtopics) && row.completed_subtopics.length)) {
+          localStorage.setItem(`${this.checkpointKey}_${cId}_${userId}`, JSON.stringify({
+            courseId: String(cId),
+            progressPercent: Math.max(rowProgress(row), clampProgressPercent(localCp?.progressPercent)),
+            lastModuleIdx: row.last_module_idx != null ? Math.max(0, Number(row.last_module_idx) || 0) : (localCp?.lastModuleIdx || 0),
+            lastLessonIdx: row.last_lesson_idx != null ? Math.max(0, Number(row.last_lesson_idx) || 0) : (localCp?.lastLessonIdx || 0),
+            lastSubtopicIdx: row.last_subtopic_idx != null ? Math.max(0, Number(row.last_subtopic_idx) || 0) : (localCp?.lastSubtopicIdx || 0),
+            lastSubtopicTitle: row.last_subtopic_title || localCp?.lastSubtopicTitle,
+            lastLessonId: row.last_lesson_id || localCp?.lastLessonId,
+            lastSubtopicId: row.last_subtopic_id || localCp?.lastSubtopicId,
+            completedSubtopics: uniqStrings([...(localCp?.completedSubtopics || []),
+              ...(Array.isArray(row.completed_subtopics) ? row.completed_subtopics : [])]),
+            completedModules: localCp?.completedModules || [],
+            inProgressSubtopics: localCp?.inProgressSubtopics || [],
+            lastUpdated: row.progress_updated_at || localCp?.lastUpdated || new Date().toISOString(),
+          }));
         }
-      } catch {}
-    }
-
-    const courses = this.getStoredCourses();
-    const enrolledList: ICourse[] = [];
-
-    for (const record of recordMap.values()) {
-      const course = courses.find((c) => c.id === record.courseId || c.slug === record.courseId);
-      if (course) {
-        enrolledList.push({
-          ...course,
-          progress: record.progress,
-          isEnrolled: true,
-        });
+      }
+      for (const row of progressRows) {
+        if (seenDocs.has(`p:${row.__docId}`)) continue;
+        seenDocs.add(`p:${row.__docId}`);
+        const cId = rowCourseKey(row);
+        if (!cId) continue;
+        const total = Number(row.total_lessons) || 0;
+        const done = Array.isArray(row.completed_lessons) ? row.completed_lessons.length : 0;
+        mergeRecord(cId, Math.max(rowProgress(row),
+          total > 0 ? (done / total) * 100 : 0, row.completed ? 100 : 0), row.last_accessed);
+      }
+      for (const row of certRows) {
+        if (seenDocs.has(`c:${row.__docId}`)) continue;
+        seenDocs.add(`c:${row.__docId}`);
+        // A certificate proves 100% completion of its course.
+        mergeRecord(rowCourseKey(row) || row.courseTitle || row.course_title, 100,
+          row.issuedAt || row.issued_at || row.createdAt);
+      }
+      if (recordMap.size) {
+        allEnrollments[userId] = Array.from(recordMap.values());
+        this.saveStoredEnrollments(allEnrollments);
       }
     }
 
-    return enrolledList;
+    const courses = this.getStoredCourses();
+    const enrolledByCourse = new Map<string, ICourse>();
+    for (const record of recordMap.values()) {
+      const key = String(record.courseId).toLowerCase();
+      const course = courses.find((c) =>
+        String(c.id).toLowerCase() === key ||
+        String((c as any).slug || '').toLowerCase() === key ||
+        String(c.title || '').toLowerCase() === key);
+      if (!course) continue;
+      const prev = enrolledByCourse.get(String(course.id));
+      enrolledByCourse.set(String(course.id), {
+        ...course,
+        progress: Math.max(clampProgressPercent((prev as any)?.progress), clampProgressPercent(record.progress)),
+        isEnrolled: true,
+      } as ICourse);
+    }
+    return Array.from(enrolledByCourse.values());
   }
 
   async updateCourseProgress(courseId: string, progress: number, userId = 'default_student'): Promise<void> {

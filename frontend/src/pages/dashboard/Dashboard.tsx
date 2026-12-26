@@ -100,7 +100,9 @@ export const Dashboard: React.FC = () => {
   }, []);
   // Completed courses check (only 100% completed courses unlock certificates)
   const completedCourses = enrolledCourses.filter((course) => {
-    const checkpoint = courseService.getCourseCheckpoint(course.id, user?.uid || 'default_student');
+    const uid = user?.uid || 'default_student';
+    const checkpoint = courseService.getCourseCheckpoint(String((course as any).slug || course.id), uid)
+      || courseService.getCourseCheckpoint(String(course.id), uid);
     return (checkpoint && checkpoint.progressPercent >= 100)
       || clampProgressPercent((course as any).progress) >= 100;
   });
@@ -131,14 +133,14 @@ export const Dashboard: React.FC = () => {
   const loadDashboardData = useCallback(async () => {
     setLoadingCourses(true);
     try {
-      const enrolled = await courseService.getEnrolledCourses(activeUserId);
+      const enrolled = await courseService.getEnrolledCourses(activeUserId, user?.email || userProfile?.email);
       setEnrolledCourses(enrolled);
     } catch (err) {
       console.warn('Error loading dynamic dashboard courses:', err);
     } finally {
       setLoadingCourses(false);
     }
-  }, [activeUserId]);
+  }, [activeUserId, user?.email, userProfile?.email]);
 
   useEffect(() => {
     loadDashboardData();
@@ -834,8 +836,14 @@ export const Dashboard: React.FC = () => {
 
   const totalXP = courseService.getUserXPPoints(activeUserId);
   const streakDays = new AchievementService().getStreaks(activeUserId).dailyStreak || 0;
+  // Overall = average over enrolled courses, counting server/enrollment
+  // progress too (coursesProgress alone is 0 on a fresh device).
   const overallProgress = enrolledCourses.length
-    ? Math.round(coursesProgress.filter((c) => enrolledCourses.some((e) => String(e.id) === String(c.course.id) || String((e as any).slug || '') === String((c.course as any).slug || c.course.id))).reduce((a, c) => a + c.percentage, 0) / enrolledCourses.length)
+    ? Math.round(enrolledCourses.reduce((sum, e) => {
+        const cp = coursesProgress.find((c) => String(c.course.id) === String(e.id)
+          || String((c.course as any).slug || '') === String((e as any).slug || e.id));
+        return sum + Math.max(cp?.percentage || 0, clampProgressPercent((e as any).progress));
+      }, 0) / enrolledCourses.length)
     : 0;
   const recommendedCourses = courses.filter((c) => !enrolledCourses.some((e) => String(e.id) === String(c.id))).slice(0, 3);
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';
