@@ -23,7 +23,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
 from coupons import CouponRateLimiter, validate_coupon
-from rag_tutor import firestore_db, gemini_client, prewarm, rag_answer, rag_configured, student_context_text, trainer_system_prompt
+from rag_tutor import firestore_db, generate_with_fallback, gemini_client, prewarm, rag_answer, rag_configured, student_context_text, trainer_system_prompt
 from tutor_guard import (cache_get, cache_key, cache_put, check_and_count_quota,
                          client_ip, followups_for, record_usage, require_auth, verify_token)
 from course_generator import (
@@ -271,9 +271,8 @@ def _tutor_answer(req: TutorRequest) -> dict[str, Any]:
 
             from google.genai import types
 
-            response = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
-                contents="\n\n".join(prompt_parts),
+            response = generate_with_fallback(
+                "\n\n".join(prompt_parts),
                 config=types.GenerateContentConfig(
                     temperature=0.4,
                     max_output_tokens=int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200")),
@@ -286,9 +285,12 @@ def _tutor_answer(req: TutorRequest) -> dict[str, Any]:
                 "mode": req.mode,
             }
         except Exception as exc:
+            _log.warning("ai tutor generation failed: %s", str(exc)[:300])
             return {
                 "success": True,
-                "answer": f"AI fallback response for '{req.question}'. (Gemini call notice: {exc})",
+                "answer": ("Sorry, the AI Tutor is busy right now. "
+                           "Please wait a minute and ask again — your "
+                           "question was not lost."),
                 "provider": "fallback",
                 "mode": req.mode,
             }

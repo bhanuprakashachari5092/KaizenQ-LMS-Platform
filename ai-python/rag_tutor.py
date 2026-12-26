@@ -62,6 +62,37 @@ def gemini_client():
     return _client
 
 
+def generate_with_fallback(contents: str, config: Any = None):
+    """Generate with the configured model, falling back to lighter models
+    when the primary is overloaded (503/429) or times out (504).
+
+    2026-12-26: gemini-3.8-flash returned 503 'high demand' on every tutor
+    call, so students only saw the raw fallback error. A single-model call
+    has no recovery; this chain keeps the tutor answering."""
+    primary = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    fallbacks = [m.strip() for m in os.getenv(
+        "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite"
+    ).split(",") if m.strip()]
+    models = list(dict.fromkeys([primary] + fallbacks))
+    last_exc: Exception | None = None
+    for model in models:
+        try:
+            return gemini_client().models.generate_content(
+                model=model, contents=contents, config=config)
+        except Exception as exc:  # noqa: BLE001 - classify by message
+            msg = str(exc)
+            retryable = any(s in msg for s in (
+                "503", "429", "504", "UNAVAILABLE", "DEADLINE",
+                "RESOURCE_EXHAUSTED", "high demand"))
+            _log.warning("gemini model %s failed retryable=%s: %s",
+                         model, retryable, msg[:200])
+            last_exc = exc
+            if not retryable:
+                raise
+    assert last_exc is not None
+    raise last_exc
+
+
 def prewarm() -> None:
     """Warm Firestore + Gemini client in background at startup."""
     def _run():
@@ -292,8 +323,8 @@ def rag_answer(req: Any, mode_instruction: str, lang_instruction: str) -> dict[s
         from google.genai import types
 
         t0 = time.monotonic()
-        response = gemini_client().models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"), contents=prompt,
+        response = generate_with_fallback(
+            prompt,
             config=types.GenerateContentConfig(
                 temperature=0.4,
                 max_output_tokens=int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200")),
