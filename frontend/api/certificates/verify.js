@@ -20,23 +20,30 @@ export default async (req, res) => {
     const candidates = [...new Set([raw, raw.toUpperCase()])];
 
     const db = getAdmin().firestore();
-    let cert = null;
+    // All lookups in parallel (was up to 5 sequential round-trips — QR
+    // verification took seconds). Priority order preserved when picking.
+    const lookups = [];
     for (const field of ['certificateId', 'verificationId']) {
       for (const value of candidates) {
-        const snap = await db.collection('certificates').where(field, '==', value).limit(1).get();
-        if (!snap.empty) { cert = snap.docs[0].data(); break; }
+        lookups.push(db.collection('certificates').where(field, '==', value).limit(1).get()
+          .then((snap) => (snap.empty ? null : snap.docs[0].data())));
       }
-      if (cert) break;
     }
+    // Legacy docs whose document id IS the certificate id.
+    lookups.push(db.collection('certificates').doc(raw).get()
+      .then((direct) => (direct.exists ? direct.data() : null)));
+    const results = await Promise.all(lookups);
+    const cert = results.find(Boolean) || null;
     if (!cert) {
-      // Legacy docs whose document id IS the certificate id.
-      const direct = await db.collection('certificates').doc(raw).get();
-      if (direct.exists) cert = direct.data();
+      res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30');
+      return res.status(404).json({ success: false, error: 'Certificate not found' });
     }
-    if (!cert) return res.status(404).json({ success: false, error: 'Certificate not found' });
 
     const certificateId = cert.certificateId || cert.verificationId || raw.toUpperCase();
     const revoked = String(cert.status || '').toLowerCase() === 'revoked';
+    // Public registry data changes rarely; short shared cache so repeat
+    // QR scans are instant (revocation visible within ~2 minutes).
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300');
     return res.status(200).json({
       success: true,
       certificate: {
