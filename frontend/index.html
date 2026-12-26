@@ -120,99 +120,35 @@
     />
   </noscript>
 
-  <!-- KaizenQ cinematic splash: actual 3D logo assembles from small patches. Inline so it paints before the JS bundle. -->
+  <!-- KaizenQ splash: lightweight, transform/opacity only (smooth on mobile). -->
   <style>
-    #kq-splash{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;overflow:hidden;background:radial-gradient(120% 90% at 50% 42%,#0b1736 0%,#050914 52%,#01030a 100%);color:#e2e8f0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .6s cubic-bezier(.22,1,.36,1),visibility .6s}
-    #kq-splash::before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg at 50% 46%,transparent 0deg,rgba(56,189,248,.07) 18deg,transparent 42deg,rgba(0,119,255,.06) 80deg,transparent 118deg,rgba(34,211,238,.07) 170deg,transparent 205deg,rgba(59,130,246,.05) 260deg,transparent 300deg,rgba(56,189,248,.07) 340deg,transparent 360deg);-webkit-mask-image:radial-gradient(circle at 50% 46%,#000 0,transparent 62%);mask-image:radial-gradient(circle at 50% 46%,#000 0,transparent 62%);animation:kqRays 5s linear both;pointer-events:none}
-    #kq-splash::after{content:"";position:absolute;inset:0;background:radial-gradient(85% 70% at 50% 46%,transparent 42%,rgba(0,0,0,.62) 100%);pointer-events:none}
+    #kq-splash{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:radial-gradient(120% 90% at 50% 42%,#0b1736 0%,#050914 55%,#01030a 100%);color:#e2e8f0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .35s ease,visibility .35s}
     #kq-splash.kq-light{background:radial-gradient(120% 90% at 50% 42%,#ffffff 0%,#eef5ff 55%,#dbeafe 100%);color:#0f172a}
-    #kq-splash.kq-light::after{background:radial-gradient(85% 70% at 50% 46%,transparent 50%,rgba(37,99,235,.16) 100%)}
     #kq-splash.kq-splash-exit{opacity:0;visibility:hidden;pointer-events:none}
-    #kq-splash.kq-splash-exit .kq-splash-stage{transform:scale(1.04);opacity:0;filter:blur(6px)}
-    .kq-splash-stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:24px;animation:kqCamera 2.7s cubic-bezier(.22,1,.36,1) both;transition:transform .6s cubic-bezier(.22,1,.36,1),opacity .5s ease,filter .6s ease;will-change:transform,opacity}
-    .kq-bloom{position:absolute;left:50%;top:42%;width:min(88vw,560px);aspect-ratio:1;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(0,160,255,.34) 0%,rgba(0,110,255,.16) 34%,transparent 68%);filter:blur(10px);opacity:0;animation:kqBloom 2.7s cubic-bezier(.22,1,.36,1) both;pointer-events:none}
-    .kq-logo-real{position:relative;width:min(76vw,360px);aspect-ratio:360/239;perspective:900px}
-    .kq-logo-real>img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none;will-change:transform,opacity,filter}
-    /* Logo assembles from many small patches: each tile shows its slice of the real logo */
-    .kq-patches{position:absolute;inset:0;transform-style:preserve-3d}
-    .kq-patch{position:absolute;background-image:url("/brand/kaizenq-logo.webp");background-repeat:no-repeat;opacity:0;will-change:transform,opacity,filter;animation:kqPatchIn .68s cubic-bezier(.22,1.25,.36,1) both;animation-delay:var(--d)}
-    .kq-logo-final{opacity:0;animation:kqFinal .6s cubic-bezier(.22,1,.36,1) 1.95s both}
-    .kq-logo-reflect{transform:scaleY(-1);top:102%;opacity:0;-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.20),transparent 55%);mask-image:linear-gradient(to top,rgba(0,0,0,.20),transparent 55%);filter:blur(3px);animation:kqReflect .55s ease 2.1s both}
-    .kq-flare{position:absolute;left:67%;top:38%;width:150px;height:150px;transform:translate(-50%,-50%) scale(.2);background:radial-gradient(circle,#fff 0%,rgba(165,231,255,.85) 8%,rgba(56,189,248,.35) 26%,transparent 65%);mix-blend-mode:screen;opacity:0;pointer-events:none;animation:kqFlare .7s cubic-bezier(.22,1,.36,1) 2.02s both}
-    .kq-flare::before,.kq-flare::after{content:"";position:absolute;left:50%;top:50%;background:linear-gradient(90deg,transparent,rgba(190,240,255,.9),transparent);transform:translate(-50%,-50%)}
-    .kq-flare::before{width:220px;height:2px}
-    .kq-flare::after{width:2px;height:130px;background:linear-gradient(180deg,transparent,rgba(190,240,255,.8),transparent)}
-    .kq-logo-shine{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-    .kq-logo-shine::after{content:"";position:absolute;top:-25%;bottom:-25%;left:0;width:34%;background:linear-gradient(100deg,transparent,rgba(190,235,255,.34),transparent);transform:translateX(-180%) skewX(-16deg);animation:kqLogoShine .65s cubic-bezier(.65,0,.25,1) 2.08s both}
-    .kq-particles{position:absolute;inset:-38% -30%;pointer-events:none}
-    .kq-particles i{position:absolute;left:50%;top:48%;width:26px;height:3px;border-radius:99px;background:linear-gradient(90deg,transparent,#bae6fd,#38bdf8);box-shadow:0 0 14px 3px rgba(56,189,248,.75);opacity:0;animation:kqParticle .72s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--d)}
-    .kq-splash-word{display:flex;font-size:14px;font-weight:800;letter-spacing:.52em;text-indent:.52em;text-transform:uppercase}
-    .kq-splash-word span{opacity:0;animation:kqLetter .4s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(2.18s + var(--i)*40ms)}
-    .kq-splash-word b{color:#00b7ff;font-weight:800}
-    @keyframes kqCamera{0%{transform:scale(1.07) translateY(8px)}55%{transform:scale(1.02) translateY(0)}100%{transform:scale(1)}}
-    @keyframes kqRays{from{transform:rotate(-7deg) scale(1.05);opacity:0}25%{opacity:1}to{transform:rotate(9deg) scale(1);opacity:.75}}
-    @keyframes kqBloom{0%{opacity:0;transform:translate(-50%,-50%) scale(.55)}45%{opacity:.7}75%{opacity:1;transform:translate(-50%,-50%) scale(1.07)}100%{opacity:.82;transform:translate(-50%,-50%) scale(1)}}
-    @keyframes kqPatchIn{0%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rz)) rotateX(58deg) scale(.25);filter:blur(5px) brightness(2.2) drop-shadow(0 0 8px rgba(56,189,248,.9))}55%{opacity:1;filter:blur(1px) brightness(1.45) drop-shadow(0 0 6px rgba(56,189,248,.7))}78%{transform:translate(0,0) rotate(0deg) rotateX(0deg) scale(1.06);filter:blur(0) brightness(1.18)}100%{opacity:1;transform:translate(0,0) rotate(0deg) rotateX(0deg) scale(1.015);filter:blur(0) brightness(1.04)}}
-    @keyframes kqFinal{0%{opacity:0;filter:blur(4px) brightness(1.45)}55%{opacity:1;filter:blur(0) brightness(1.15) drop-shadow(0 0 24px rgba(0,160,255,.75))}100%{opacity:1;filter:blur(0) brightness(1) drop-shadow(0 12px 30px rgba(0,140,255,.42))}}
-    @keyframes kqReflect{to{opacity:.5}}
-    @keyframes kqFlare{0%{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(0deg)}35%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.5) rotate(18deg)}}
-    @keyframes kqLogoShine{to{transform:translateX(380%) skewX(-16deg)}}
-    @keyframes kqParticle{0%{opacity:0;transform:translate(var(--x),var(--y)) rotate(var(--r,0deg)) scaleX(.35)}25%{opacity:1}80%{opacity:.95}100%{opacity:0;transform:translate(0,0) rotate(var(--r,0deg)) scaleX(1.15)}}
-    @keyframes kqLetter{from{opacity:0;transform:translateY(10px);filter:blur(5px)}to{opacity:1;transform:none;filter:blur(0)}}
-    @media (prefers-reduced-motion:reduce){#kq-splash *{animation:none!important}#kq-splash::before{display:none}.kq-patches,.kq-particles,.kq-flare,.kq-logo-shine,.kq-logo-reflect{display:none}.kq-logo-final{opacity:1;filter:drop-shadow(0 12px 30px rgba(0,140,255,.42))}.kq-bloom{opacity:.7}.kq-splash-word span{opacity:1}}
-
+    .kq-splash-stage{display:flex;flex-direction:column;align-items:center;gap:20px;animation:kqIn .5s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity}
+    .kq-logo-final{width:min(72vw,320px);height:auto;object-fit:contain;user-select:none;-webkit-user-drag:none}
+    .kq-splash-word{font-size:14px;font-weight:800;letter-spacing:.52em;text-indent:.52em;text-transform:uppercase;animation:kqIn .5s .08s cubic-bezier(.22,1,.36,1) both}
+    .kq-splash-word b{color:#00b7ff}
+    .kq-bar{width:132px;height:3px;border-radius:99px;background:rgba(148,163,184,.28);overflow:hidden}
+    .kq-bar i{display:block;height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#0284c7,#22d3ee);transform-origin:left;animation:kqBar .85s cubic-bezier(.22,1,.36,1) both;will-change:transform}
+    @keyframes kqIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+    @keyframes kqBar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+    @media (prefers-reduced-motion:reduce){#kq-splash *{animation:none!important}}
   </style>
 </head>
 
 <body class="bg-white text-slate-900 font-sans antialiased selection:bg-sky-500 selection:text-white">
-  
-  <!-- KaizenQ cinematic splash: actual logo assembles patch by patch -->
   <div id="kq-splash" role="status" aria-label="Loading KaizenQ">
     <div class="kq-splash-stage">
-      <span class="kq-bloom"></span>
-      <div class="kq-logo-real" aria-hidden="true">
-        <span class="kq-particles">
-          <i style="--x:-260px;--y:-120px;--d:0.10s"></i>
-          <i style="--x:-210px;--y:90px;--d:0.23s"></i>
-          <i style="--x:-150px;--y:-170px;--d:0.64s"></i>
-          <i style="--x:240px;--y:-140px;--d:0.77s"></i>
-          <i style="--x:280px;--y:70px;--d:1.24s"></i>
-          <i style="--x:180px;--y:170px;--d:1.37s"></i>
-          <i style="--x:-300px;--y:10px;--d:1.15s"></i>
-          <i style="--x:310px;--y:-30px;--d:1.25s"></i>
-          <i style="--x:-110px;--y:200px;--d:1.45s"></i>
-          <i style="--x:120px;--y:-210px;--d:1.55s"></i>
-          <i style="--x:-240px;--y:-60px;--d:0.37s"></i>
-          <i style="--x:220px;--y:130px;--d:0.97s"></i>
-        </span>
-        <span class="kq-patches" id="kq-patches"></span>
-        <img class="kq-logo-final" src="/brand/kaizenq-logo.webp" alt="" />
-        <img class="kq-logo-reflect" src="/brand/kaizenq-logo.webp" alt="" />
-        <span class="kq-flare"></span>
-        <span class="kq-logo-shine"></span>
-      </div>
-      <div class="kq-splash-word"><span style="--i:0">K</span><span style="--i:1">a</span><span style="--i:2">i</span><span style="--i:3">z</span><span style="--i:4">e</span><span style="--i:5">n</span><span style="--i:6"><b>Q</b></span></div>
+      <img class="kq-logo-final" src="/brand/kaizenq-logo.webp" alt="" />
+      <div class="kq-splash-word">Kaizen<b>Q</b></div>
+      <div class="kq-bar" aria-hidden="true"><i></i></div>
     </div>
   </div>
   <script>
     window.__kqSplashStart = performance.now();
     try { if (localStorage.getItem('kq_appearance') === 'day') document.getElementById('kq-splash').classList.add('kq-light'); } catch (e) {}
-    // Build the logo from small patches: 10x7 tiles, each showing its slice of the real logo,
-    // flying in staggered from scattered offsets and assembling into the complete logo.
-    (function () {
-      var wrap = document.getElementById('kq-patches'); if (!wrap) return;
-      var COLS = 10, ROWS = 7, html = '';
-      for (var r = 0; r < ROWS; r++) for (var c = 0; c < COLS; c++) {
-        var i = r * COLS + c;
-        var dist = Math.sqrt(Math.pow(c - (COLS - 1) / 2, 2) + Math.pow((r - (ROWS - 1) / 2) * 1.4, 2));
-        var delay = (0.08 + dist * 0.13 + ((i * 37) % 10) * 0.018).toFixed(3);
-        var dx = (((i * 53) % 121) - 60) * 1.6, dy = (((i * 29) % 101) - 50) * 1.7, rz = ((i * 41) % 71) - 35;
-        html += '<span class="kq-patch" style="left:' + (c * 10) + '%;top:' + (r * 100 / ROWS).toFixed(3) + '%;width:10.4%;height:' + (100 / ROWS + 0.6).toFixed(3) + '%;background-size:1000% 700%;background-position:' + (c * 100 / (COLS - 1)).toFixed(2) + '% ' + (r * 100 / (ROWS - 1)).toFixed(2) + '%;--d:' + delay + 's;--dx:' + dx + 'px;--dy:' + dy + 'px;--rz:' + rz + 'deg"></span>';
-      }
-      wrap.innerHTML = html;
-    })();
-    // Failsafe: never trap the user behind the splash if the app bundle fails.
-    setTimeout(function () { var s = document.getElementById('kq-splash'); if (s) { s.classList.add('kq-splash-exit'); setTimeout(function () { s.remove(); }, 650); } }, 7000);
+    setTimeout(function () { var s = document.getElementById('kq-splash'); if (s) { s.classList.add('kq-splash-exit'); setTimeout(function () { s.remove(); }, 400); } }, 4000);
   </script>
   <noscript><style>#kq-splash{display:none}</style></noscript>
   <div id="root"></div>

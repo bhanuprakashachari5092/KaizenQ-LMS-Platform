@@ -167,10 +167,10 @@ function BlochCanvas({ vec, label, sub }: { vec: [number, number, number]; label
 }
 
 type Step = { label: string; gate: string; q?: number; a?: number; b?: number; deg?: number };
-const btn: React.CSSProperties = { padding: '11px 16px', borderRadius: 12, border: '1px solid #c4b5fd', background: '#fff', fontWeight: 800, cursor: 'pointer', minHeight: 46, fontSize: 15 };
-const primary: React.CSSProperties = { ...btn, background: 'linear-gradient(135deg,#7c3aed,#f97316)', color: '#fff', border: 'none' };
+const btn: React.CSSProperties = { padding: '11px 18px', borderRadius: 12, border: '1px solid #e2e8f0', background: '#ffffff', color: '#0f172a', fontWeight: 600, cursor: 'pointer', minHeight: 46, fontSize: 14.5, letterSpacing: '-0.01em', boxShadow: '0 1px 2px rgba(15,23,42,.05)' };
+const primary: React.CSSProperties = { ...btn, background: 'linear-gradient(135deg,#6d28d9,#7c3aed 55%,#f97316)', color: '#fff', border: '1px solid transparent', fontWeight: 700, boxShadow: '0 8px 20px -8px rgba(124,58,237,.55)' };
 /* Sections sit directly on the full-page background — no boxed cards. */
-const card: React.CSSProperties = { background: 'transparent', border: 'none', borderRadius: 0, padding: '8px 0', boxShadow: 'none', maxWidth: 1240, marginLeft: 'auto', marginRight: 'auto', width: '100%' };
+const card: React.CSSProperties = { background: 'rgba(255,255,255,.86)', border: '1px solid rgba(226,232,240,.9)', borderRadius: 20, padding: 'clamp(18px,3vw,28px)', boxShadow: '0 1px 2px rgba(15,23,42,.04), 0 16px 40px -24px rgba(76,29,149,.25)', maxWidth: 1240, marginLeft: 'auto', marginRight: 'auto', width: '100%', boxSizing: 'border-box' };
 const mono: React.CSSProperties = { fontFamily: 'ui-monospace,monospace' };
 
 export function QuantumLab() {
@@ -273,13 +273,15 @@ export function QuantumLab() {
   const totalShots = Object.values(shots).reduce((a, b) => a + b, 0);
 
   return (
-    <main style={{ width: '100%', maxWidth: 'none', margin: 0, minHeight: '100vh', padding: '28px clamp(16px,4vw,56px) 64px', boxSizing: 'border-box', fontFamily: 'system-ui,sans-serif', color: '#1e1b4b',
-      backgroundColor: '#eef2ff',
-      backgroundImage: 'radial-gradient(circle at 15% 0%, rgba(124,58,237,.22), transparent 42%), radial-gradient(circle at 88% 12%, rgba(249,115,22,.20), transparent 40%), radial-gradient(rgba(76,29,149,.14) 1px, transparent 1px), linear-gradient(180deg,#e0e7ff 0%,#eef2ff 38%,#fff7ed 100%)',
-      backgroundSize: 'auto, auto, 26px 26px, auto' }}>
-      <h1 style={{ fontSize: 'clamp(30px,6vw,54px)', margin: '8px auto', maxWidth: 1240 }}>⚛️ Quantum Lab <span style={{ fontSize: 16, background: '#7c3aed', color: '#fff', borderRadius: 999, padding: '4px 12px', verticalAlign: 'middle' }}>ADVANCED</span></h1>
-      <p style={{ fontSize: 17, maxWidth: 1240, margin: '0 auto' }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — with live equations at every step. <b>{xp} XP</b> 🏆</p>
-      <p style={{ opacity: .8, maxWidth: 1240, margin: '10px auto 0' }}>Exact state-vector simulation (not real hardware). Create bits → convert them to qubits → experiment with quantum gates.</p>
+    <main className="qlab" style={{ width: '100%', maxWidth: 'none', margin: 0, minHeight: '100vh', padding: '28px clamp(16px,4vw,56px) 64px', boxSizing: 'border-box', fontFamily: 'Inter,system-ui,-apple-system,sans-serif', color: '#0f172a', letterSpacing: '-0.011em', lineHeight: 1.55,
+      backgroundColor: '#f6f7fb',
+      backgroundImage: 'radial-gradient(900px 480px at 12% -5%, rgba(124,58,237,.16), transparent 60%), radial-gradient(820px 460px at 92% 0%, rgba(249,115,22,.14), transparent 58%), radial-gradient(rgba(100,116,139,.13) 1px, transparent 1px), linear-gradient(180deg,#eef2ff 0%,#f6f7fb 42%,#fff7ed 100%)',
+      backgroundSize: 'auto, auto, 24px 24px, auto' }}>
+      <style>{`.qlab button{transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}.qlab button:hover:not(:disabled){transform:translateY(-1px);border-color:#c4b5fd}.qlab button:active:not(:disabled){transform:translateY(0)}.qlab button:focus-visible,.qlab select:focus-visible,.qlab input:focus-visible{outline:2px solid #7c3aed;outline-offset:2px}.qlab button:disabled{opacity:.45;cursor:not-allowed}.qlab h2{font-size:20px;letter-spacing:-.02em;color:#0f172a}.qlab select{border:1px solid #e2e8f0;background:#fff;color:#0f172a}@media (prefers-reduced-motion:reduce){.qlab *{transition:none!important}}`}</style>
+      <div style={{ maxWidth: 1240, margin: '0 auto' }}><span style={{ display: 'inline-block', fontSize: 12, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: '#6d28d9', background: 'rgba(124,58,237,.10)', border: '1px solid rgba(124,58,237,.22)', borderRadius: 999, padding: '6px 12px' }}>Interactive Simulator</span></div>
+      <h1 style={{ fontSize: 'clamp(34px,6vw,56px)', lineHeight: 1.05, letterSpacing: '-0.03em', fontWeight: 800, margin: '14px auto 10px', maxWidth: 1240 }}>⚛️ Quantum Lab <span style={{ fontSize: 13, letterSpacing: '.08em', background: 'linear-gradient(135deg,#6d28d9,#f97316)', color: '#fff', borderRadius: 999, padding: '5px 12px', verticalAlign: 'middle' }}>ADVANCED</span></h1>
+      <p style={{ fontSize: 17, color: '#334155', maxWidth: 1240, margin: '0 auto' }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — with live equations at every step. <b>{xp} XP</b> 🏆</p>
+      <p style={{ color: '#64748b', fontSize: 14.5, maxWidth: 1240, margin: '10px auto 0' }}>Exact state-vector simulation (not real hardware). Create bits → convert them to qubits → experiment with quantum gates.</p>
 
       <section style={{ ...card, marginTop: 18 }}>
         <h2>1️⃣ Create Bits (1–3) or Choose a Preset Experiment</h2>
