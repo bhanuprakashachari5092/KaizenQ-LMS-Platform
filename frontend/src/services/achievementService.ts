@@ -18,6 +18,8 @@ export interface Certificate {
   modulesCount?: number;
   score?: number;
   googleDriveLink?: string;
+  certificateSource?: string;
+  templateError?: string | null;
 }
 
 export interface Badge {

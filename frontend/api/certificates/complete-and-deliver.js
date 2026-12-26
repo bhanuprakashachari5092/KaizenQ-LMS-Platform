@@ -11,8 +11,8 @@
  * record exists), then issues the certificate idempotently: one certificate
  * per student+course, unique ID KQ-YYYY-XXXX from a Firestore counter.
  */
-import { formatCertificateId, generateCertificatePdf, getAdmin, verifyBearerToken, sendCertificateEmail } from '../_lib/certificate.js';
-import { generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
+import { formatCertificateId, getAdmin, verifyBearerToken, sendCertificateEmail } from '../_lib/certificate.js';
+import { credentialSource, generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
 
 export default async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -232,13 +232,14 @@ export default async (req, res) => {
 
     // Certificate PDF from Manoj's Google Slides template, saved to Drive.
     // Reuse the saved Drive PDF on repeat claims (no duplicates); backfill
-    // older certificates that have no Drive file yet. Any Slides/Drive
-    // failure falls back to the built-in master PDF so a student who
-    // finished a course is never blocked.
+    // older certificates that have no Drive file yet. A Slides/Drive failure
+    // is reported in templateError and NO substitute design is emailed or
+    // previewed — the registry ID stays valid, the PDF retries next claim.
     let pdfBytes = null;
     let driveFileId = prevDriveFileId;
     let driveLink = prevDriveLink;
-    let certificateSource = driveFileId ? 'google-slides' : 'fallback-pdf';
+    let certificateSource = driveFileId ? 'google-slides' : 'google-slides-failed';
+    let usedCredentialSource = credentialSource();
     let templateError = null;
     if (!driveFileId || body.forceRegenerate) {
       try {
@@ -247,6 +248,7 @@ export default async (req, res) => {
         });
         pdfBytes = slides.pdfBytes;
         certificateSource = 'google-slides';
+        usedCredentialSource = slides.credentialSource || usedCredentialSource;
         if (slides.driveFileId) {
           driveFileId = slides.driveFileId;
           driveLink = slides.driveLink;
@@ -255,24 +257,22 @@ export default async (req, res) => {
             googleDriveLink: driveLink,
             certificateTemplate: 'google-slides',
             certificatePdfUpdatedAt: new Date().toISOString(),
+            lastTemplateError: null,
           }, { merge: true });
         } else if (slides.driveError) {
           templateError = `Slides PDF generated but Drive save failed: ${slides.driveError}`;
         }
       } catch (e) {
         templateError = e.message || String(e);
-        console.error(`[certificates] Google Slides generation failed for ${certificateId}, using fallback PDF:`, templateError);
+        console.error(`[certificates] Google Slides generation failed for ${certificateId}:`, templateError);
+        await certDocRef.set({ lastTemplateError: templateError, lastTemplateErrorAt: new Date().toISOString() }, { merge: true }).catch(() => {});
       }
-    }
-    if (!pdfBytes && (!alreadyIssued || body.forceRegenerate)) {
-      pdfBytes = await generateCertificatePdf({ studentName: issuedName, courseTitle: issuedTitle, date: issuedDate, certificateId });
-      if (certificateSource !== 'google-slides') certificateSource = 'fallback-pdf';
     }
 
     // Email only on first issuance (or explicit forceRegenerate), and only
     // when RESEND_API_KEY is configured; never block issuance on email.
-    let email = { sent: false, reason: 'already issued' };
-    if ((!alreadyIssued || body.forceRegenerate) && studentEmail) {
+    let email = { sent: false, reason: pdfBytes ? 'already issued' : 'template generation failed' };
+    if (pdfBytes && (!alreadyIssued || body.forceRegenerate) && studentEmail) {
       try {
         email = await sendCertificateEmail({ to: studentEmail, studentName: issuedName, courseTitle: issuedTitle, certificateId, pdfBytes });
       } catch (e) {
@@ -289,6 +289,8 @@ export default async (req, res) => {
       googleDriveFileId: driveFileId,
       certificateSource,
       templateError,
+      credentialSource: usedCredentialSource,
+      previewUrl: `${downloadUrl}&preview=1`,
       pdfUrl: downloadUrl,
       emailSent: email.sent,
       alreadyIssued,

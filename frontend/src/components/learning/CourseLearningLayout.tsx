@@ -661,6 +661,8 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
           certificateId: data.certificateId,
           verificationId: data.certificateId,
           googleDriveLink: data.googleDriveLink || data.pdfUrl || '',
+          certificateSource: data.certificateSource || '',
+          templateError: data.templateError || null,
           completionDate: data.completionDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-'),
           studentId: studentUid,
           studentName: data.studentName || userName,
@@ -677,11 +679,17 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
           localCert.studentName = cert.studentName;
           localCert.courseTitle = cert.courseTitle;
           (localCert as any).googleDriveLink = cert.googleDriveLink;
+          (localCert as any).certificateSource = cert.certificateSource;
+          (localCert as any).templateError = cert.templateError;
           certSvc.saveExternalCertificate(studentUid, localCert);
         } catch {}
         setGeneratedCert(cert);
         setShowCongrats(true);
-        toast.success('🎓 Certificate ready!');
+        if (data.templateError) {
+          toast.error('Certificate registered, but PDF generation failed. See details in the certificate window.');
+        } else {
+          toast.success('🎓 Certificate ready!');
+        }
         return;
       }
       // Server refused (e.g. progress not synced yet): tell the student
@@ -1112,6 +1120,8 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
             courseDuration: generatedCert.courseDuration || '24 Hours',
             modulesCount: generatedCert.modulesCount || modules.length || 8,
             googleDriveLink: generatedCert.googleDriveLink,
+            certificateSource: (generatedCert as any).certificateSource,
+            templateError: (generatedCert as any).templateError || null,
           }}
           onClose={() => setShowCongrats(false)}
         />

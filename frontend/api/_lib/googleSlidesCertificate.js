@@ -27,7 +27,8 @@
  *
  * The template itself must be shared with the service account (Viewer is
  * enough to copy it); the folder needs Editor so PDFs can be saved there.
- * Any failure throws; callers log it and fall back to the built-in PDF.
+ * Any failure throws with the credential source named; callers must surface
+ * it — never silently substitute a different certificate design.
  */
 import crypto from 'node:crypto';
 import { PDFDocument, rgb } from 'pdf-lib';
@@ -41,33 +42,47 @@ const SCOPES = [
   'https://www.googleapis.com/auth/presentations',
 ].join(' ');
 
+// Reports WHICH env credential is used (name only, never the secret) so a
+// template/folder permission failure is diagnosable: the Firebase Admin
+// account usually has NO access to Manoj's Slides template / Drive folder,
+// while GOOGLE_SERVICE_ACCOUNT_JSON (kaizenq-google-drive@...) does.
 function serviceAccount() {
-  const json = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (json) {
+  for (const source of ['GOOGLE_SERVICE_ACCOUNT_JSON', 'FIREBASE_SERVICE_ACCOUNT_JSON']) {
+    const json = process.env[source];
+    if (!json) continue;
     let parsed;
     try { parsed = JSON.parse(json); } catch {
-      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON / FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON');
+      throw new Error(`[credential: ${source}] is not valid JSON. Re-paste the full service-account file in Vercel.`);
     }
     if (parsed.client_email && parsed.private_key) {
-      return { clientEmail: parsed.client_email, privateKey: parsed.private_key };
+      return { clientEmail: parsed.client_email, privateKey: parsed.private_key, source };
     }
-    throw new Error('Service-account JSON is missing client_email/private_key');
+    throw new Error(`[credential: ${source}] JSON is missing client_email/private_key`);
   }
-  const clientEmail = process.env.GOOGLE_CLIENT_EMAIL || process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.GOOGLE_PRIVATE_KEY || process.env.FIREBASE_PRIVATE_KEY;
-  if (clientEmail && privateKey) {
-    return { clientEmail, privateKey: privateKey.replace(/\\n/g, '\n') };
+  for (const [source, emailVar, keyVar] of [
+    ['GOOGLE_CLIENT_EMAIL+GOOGLE_PRIVATE_KEY', 'GOOGLE_CLIENT_EMAIL', 'GOOGLE_PRIVATE_KEY'],
+    ['FIREBASE_CLIENT_EMAIL+FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY'],
+  ]) {
+    const clientEmail = process.env[emailVar];
+    const privateKey = process.env[keyVar];
+    if (clientEmail && privateKey) {
+      return { clientEmail, privateKey: privateKey.replace(/\\n/g, '\n'), source };
+    }
   }
   throw new Error(
-    'Google service-account credentials are not configured. Set GOOGLE_SERVICE_ACCOUNT_JSON in Vercel ' +
-    '(the kaizenq-google-drive service account that is Editor on the certificates folder).'
+    '[credential: none] Google service-account credentials are not configured. Set GOOGLE_SERVICE_ACCOUNT_JSON in Vercel ' +
+    '(the kaizenq-google-drive service account that is Editor on the certificates folder and can view the Slides template).'
   );
 }
 
-let tokenCache = { token: null, expiresAt: 0 };
+function credentialSource() {
+  try { return serviceAccount().source; } catch { return 'none'; }
+}
+
+let tokenCache = { token: null, expiresAt: 0, clientEmail: null };
 async function accessToken() {
-  if (tokenCache.token && Date.now() < tokenCache.expiresAt - 60_000) return tokenCache.token;
-  const { clientEmail, privateKey } = serviceAccount();
+  const { clientEmail, privateKey, source } = serviceAccount();
+  if (tokenCache.token && tokenCache.clientEmail === clientEmail && Date.now() < tokenCache.expiresAt - 60_000) return tokenCache.token;
   const now = Math.floor(Date.now() / 1000);
   const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
   const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({
@@ -88,9 +103,9 @@ async function accessToken() {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
-    throw new Error(`Google OAuth token failed (HTTP ${res.status}): ${data.error_description || data.error || 'unknown error'}`);
+    throw new Error(`[credential: ${source}] Google OAuth token failed (HTTP ${res.status}): ${data.error_description || data.error || 'unknown error'}`);
   }
-  tokenCache = { token: data.access_token, expiresAt: Date.now() + (data.expires_in || 3600) * 1000 };
+  tokenCache = { token: data.access_token, expiresAt: Date.now() + (data.expires_in || 3600) * 1000, clientEmail };
   return tokenCache.token;
 }
 
@@ -102,7 +117,7 @@ async function googleFetch(url, options = {}) {
   });
   if (!res.ok) {
     const detail = (await res.text().catch(() => '')).slice(0, 300);
-    throw new Error(`Google API HTTP ${res.status} for ${new URL(url).pathname}: ${detail}`);
+    throw new Error(`[credential: ${credentialSource()}] Google API HTTP ${res.status} for ${new URL(url).pathname}: ${detail}`);
   }
   return res;
 }
@@ -249,7 +264,7 @@ async function generateSlidesCertificate({ studentName, courseTitle, date, certi
       console.error(`[certificates] Drive upload failed for ${certificateId}:`, e.message);
       drive.driveError = e.message;
     }
-    return { pdfBytes, ...drive };
+    return { pdfBytes, credentialSource: credentialSource(), ...drive };
   } finally {
     if (copyId) {
       // Best-effort cleanup of the temporary Slides copy.
@@ -267,4 +282,4 @@ async function downloadDrivePdf(driveFileId) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-export { generateSlidesCertificate, downloadDrivePdf };
+export { generateSlidesCertificate, downloadDrivePdf, credentialSource };

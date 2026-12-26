@@ -575,6 +575,8 @@ export const Dashboard: React.FC = () => {
             if (found) {
               found.verificationId = syncData.certificateId;
               found.googleDriveLink = syncData.googleDriveLink;
+              found.certificateSource = syncData.certificateSource;
+              found.templateError = syncData.templateError || null;
               found.modulesCount = actualModulesCount;
               certificateService.saveExternalCertificate(studentId, found);
             }
@@ -703,10 +705,16 @@ export const Dashboard: React.FC = () => {
           ...cert,
           verificationId: deliverData.certificateId,
           googleDriveLink: deliverData.googleDriveLink,
+          certificateSource: deliverData.certificateSource,
+          templateError: deliverData.templateError || null,
           modulesCount: actualModulesCount,
         };
         certificateService.saveExternalCertificate(studentId, updated);
-        toast.success('Official Certificate generated successfully!', { id: toastId });
+        if (deliverData.templateError) {
+          toast.error('Certificate registered, but PDF generation failed. See details in the certificate window.', { id: toastId });
+        } else {
+          toast.success('Official Certificate generated successfully!', { id: toastId });
+        }
         setActivePreviewCert(updated);
       } else {
         toast.error(deliverRes.error || deliverData.error || 'Failed to retrieve official certificate.', { id: toastId });
