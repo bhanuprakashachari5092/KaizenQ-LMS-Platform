@@ -39,38 +39,140 @@ export default async (req, res) => {
     studentName = studentName || body.studentName || 'Student';
 
     // --- Confirm enrollment + completion from Firestore (source of truth) ---
+    // Identifiers drifted over time: checkout stores the enrollment doc as
+    // `${uid}_${courseDocId}` with course_id=<doc id> and course_slug=<slug>,
+    // while the player claims with the URL slug (e.g.
+    // aws-cloud-practitioner-to-developer). Legacy rows may use camelCase
+    // fields or be keyed by email, and admins/instructors bypass the player
+    // enrollment gate, so they can reach 100% with no enrollment doc at all
+    // (only a learning_progress record). Match all of those shapes, but
+    // never trust the client-sent percentage: completion must come from a
+    // server-side enrollment or learning_progress record for this uid/email.
+    const COURSE_ALIAS_GROUPS = [
+      ['c-programming', 'c-programming-course-id'],
+      ['linux-systems-administration-mastery', 'course_linux_101', '1'],
+      ['kubernetes-complete-course', 'kubernetes-complete-course-beginner-to-advanced'],
+      ['git-github-mastery', 'git-github-mastery-course-id'],
+      ['generative-ai', 'generative-ai-agentic-ai', 'generative-ai-from-fundamentals-to-real-world-applications', 'course_my1o0opi', 'course_my1or8sg', 'course_my1orhz5'],
+      ['database-management-system', 'dbms', 'dbms-beginner-to-advanced'],
+      ['aws', 'aws-cloud-practitioner-to-developer'],
+    ];
+    const normId = (v) => String(v == null ? '' : v).trim().toLowerCase();
+    const courseAliases = new Set([normId(courseId)].filter(Boolean));
+    for (const group of COURSE_ALIAS_GROUPS) {
+      if (group.includes(normId(courseId))) group.forEach((a) => courseAliases.add(a));
+    }
+    const rowMatchesCourse = (row, docId) => {
+      const values = [row && row.course_id, row && row.course_slug, row && row.courseId, row && row.courseSlug];
+      if (values.some((v) => v != null && courseAliases.has(normId(v)))) return true;
+      // Doc-id shape `${uid}_${courseIdOrSlug}` (uid itself has no underscore
+      // separator guarantee, so compare the suffix after `${uid}_`).
+      const prefix = `${uid}_`;
+      return Boolean(docId && docId.startsWith(prefix) && courseAliases.has(normId(docId.slice(prefix.length))));
+    };
+    const progressOf = (row) => Number(
+      (row && (row.progress ?? row.progressPercentage ?? row.progress_percent ?? row.progress_percentage)) || 0
+    );
+    const isCancelled = (row) => ['cancelled', 'canceled', 'refunded', 'revoked']
+      .includes(String((row && row.status) || '').toLowerCase());
+
     let enrollment = null;
-    const direct = await db.collection('enrollments').doc(`${uid}_${courseId}`).get();
-    if (direct.exists) enrollment = direct.data();
+    for (const alias of courseAliases) {
+      const direct = await db.collection('enrollments').doc(`${uid}_${alias}`).get();
+      if (direct.exists) { enrollment = direct.data(); break; }
+    }
     if (!enrollment) {
       const snap = await db.collection('enrollments').where('user_id', '==', uid).get();
-      const hit = snap.docs.map((d) => d.data()).find((r) => String(r.course_id) === courseId || String(r.course_slug) === courseId);
-      enrollment = hit || null;
+      const hit = snap.docs.find((d) => rowMatchesCourse(d.data(), d.id));
+      enrollment = hit ? hit.data() : null;
     }
-    if (!enrollment) {
-      return res.status(403).json({ success: false, error: 'No enrollment found for this course' });
+    if (!enrollment && studentEmail) {
+      // Legacy/admin-created rows keyed by email. Only accept a row whose
+      // user_id is absent or already this uid, so one student can never
+      // claim against another student's enrollment.
+      const emails = [...new Set([studentEmail, studentEmail.toLowerCase()])];
+      for (const field of ['user_email', 'student_email']) {
+        for (const email of emails) {
+          if (enrollment) break;
+          try {
+            const snap = await db.collection('enrollments').where(field, '==', email).get();
+            const hit = snap.docs.find((d) => {
+              const r = d.data();
+              return rowMatchesCourse(r, d.id) && (!r.user_id || r.user_id === uid);
+            });
+            if (hit) enrollment = hit.data();
+          } catch { /* email lookup is best-effort */ }
+        }
+        if (enrollment) break;
+      }
     }
-    const progress = Number(
-      enrollment.progress ?? enrollment.progressPercentage ?? enrollment.progress_percent ?? 0
-    );
-    const completedFlag = enrollment.completed === true || String(enrollment.status || '').toLowerCase() === 'completed';
-    // The lesson player writes learning_progress directly (awaited) while the
-    // enrollments mirror is async; accept either server record at 100% so a
-    // student who just finished the last lesson is not blocked by sync lag.
-    let learningProgress = 0;
-    if (!completedFlag && progress < 100) {
-      try {
-        const lp = await db.collection('learning_progress').doc(`${uid}_${courseId}`).get();
-        if (lp.exists) learningProgress = Number(lp.data().progress_percentage ?? lp.data().progressPercentage ?? lp.data().progress ?? 0);
-      } catch { /* best-effort */ }
-    }
-    if (!completedFlag && progress < 100 && learningProgress < 100) {
-      return res.status(403).json({
-        success: false,
-        error: `Course is not 100% complete yet (server progress: ${progress}%)`,
-      });
+    if (enrollment && isCancelled(enrollment)) {
+      return res.status(403).json({ success: false, error: 'Enrollment for this course was cancelled' });
     }
 
+    // The lesson player writes learning_progress directly (awaited) while the
+    // enrollments mirror is async; accept either server record at 100% so a
+    // student who just finished the last lesson is not blocked by sync lag,
+    // and so a 100% record still proves completion when the enrollment doc
+    // is missing entirely (admin/instructor bypass, legacy slug mismatch).
+    let learningProgress = 0;
+    let learningCompleted = false;
+    try {
+      let learning = null;
+      for (const alias of courseAliases) {
+        const lp = await db.collection('learning_progress').doc(`${uid}_${alias}`).get();
+        if (lp.exists) { learning = lp.data(); break; }
+      }
+      if (!learning) {
+        const snap = await db.collection('learning_progress').where('user_id', '==', uid).get();
+        const hit = snap.docs.find((d) => rowMatchesCourse(d.data(), d.id));
+        learning = hit ? hit.data() : null;
+      }
+      if (learning) {
+        learningProgress = progressOf(learning);
+        learningCompleted = learning.completed === true
+          || String(learning.status || '').toLowerCase() === 'completed';
+      }
+    } catch { /* best-effort */ }
+
+    if (!enrollment) {
+      if (!learningCompleted && learningProgress < 100) {
+        return res.status(403).json({ success: false, error: 'No enrollment found for this course' });
+      }
+      // Proven 100% in learning_progress but no enrollment doc: repair the
+      // missing enrollment (deterministic id, merge) so admin/my-courses
+      // see the student, then issue. Source is recorded for audit.
+      enrollment = {
+        user_id: uid,
+        user_email: studentEmail ? studentEmail.toLowerCase() : null,
+        course_id: courseId,
+        course_slug: courseId,
+        course_title: body.courseTitle || '',
+        status: 'completed',
+        lifetime_access: true,
+        access_expires_at: null,
+        progress: 100,
+        progressPercentage: 100,
+        progress_percentage: 100,
+        completed: true,
+        source: 'certificate-claim-learning-progress-backfill',
+        enrolled_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      try {
+        await db.collection('enrollments').doc(`${uid}_${courseId}`).set(enrollment, { merge: true });
+      } catch (e) {
+        console.error('[certificates] enrollment backfill failed:', e && e.message || e);
+      }
+    }
+    const progress = progressOf(enrollment);
+    const completedFlag = enrollment.completed === true || String(enrollment.status || '').toLowerCase() === 'completed';
+    if (!completedFlag && progress < 100 && !learningCompleted && learningProgress < 100) {
+      return res.status(403).json({
+        success: false,
+        error: `Course is not 100% complete yet (server progress: ${Math.max(progress, learningProgress)}%)`,
+      });
+    }
     let courseTitle = enrollment.course_title || enrollment.courseTitle || '';
     if (!courseTitle) {
       try {
