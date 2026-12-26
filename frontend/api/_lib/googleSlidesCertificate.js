@@ -375,24 +375,49 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
     // glyph span, lowered for brace descenders; the label is redrawn
     // below after the value, so it is fully visible either way.
     const coverW = Math.min(w, phW * 1.35 + 8);
-    const coverH = size * 1.5;
+    const coverH = size * 1.8;
+    // Cap the cover top strictly below the label line (ry + rh is the
+    // boundary between label and value lines) so the original
+    // "CERTIFICATE ID" label is never touched — round 4: redrawing the
+    // label over the intact original doubled it (Manoj 19:08 screenshot).
+    const coverTop = ry + rh - 1;
     page.drawRectangle({
       x: clamp(centerX - coverW / 2, x, x + w - coverW),
-      y: ry + (rh - coverH) / 2 - size * 0.18,
+      y: coverTop - coverH,
       width: coverW, height: coverH, color: box.cover,
     });
   } else if (lineCount > 1) {
     // White cover of the value line only — never the label line above it.
     page.drawRectangle({ x: x + 1, y: ry + 0.5, width: w - 2, height: rh - 1, color: box.cover });
-  } else if (isName || isCourse) {
+  } else if (isCourse) {
+    // Round 4 (Manoj 19:08 screenshot): the wide/tall flat cover showed
+    // as a lighter rectangle inside the blue bar. Cover ONLY the
+    // placeholder glyph span, with horizontal strips matching the bar's
+    // vertical gradient (sampled from Manoj's screenshot: top
+    // ~(210,231,248) to bottom ~(220,239,254)), so no rectangle edge
+    // is visible. Ignore any detected shape fill here — its flat
+    // average is what mismatched the bar.
+    const coverW = Math.min(page.getWidth() * 0.6, phW * 1.18 + 10);
+    const coverH = rh + size * 0.45;
+    const coverY = ry - size * 0.45;
+    const coverX = clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4);
+    const strips = 14;
+    for (let i = 0; i < strips; i += 1) {
+      const t = i / (strips - 1); // 0 at bottom strip, 1 at top strip
+      page.drawRectangle({
+        x: coverX, y: coverY + (coverH * i) / strips,
+        width: coverW, height: coverH / strips + 0.6,
+        color: rgb(0.863 - 0.04 * t, 0.937 - 0.031 * t, 0.996 - 0.024 * t),
+      });
+    }
+  } else if (isName) {
     // Round 3: placeholder glyphs sit LOWER than the line slice — the
     // "{{...}}" braces spilled below the old cover, crossing the name
-    // line / showing inside the blue bar. Cover taller and wider,
-    // extending well below the box (white for name, bar colour for
-    // course); the name underline segment is redrawn afterwards.
+    // line. Cover taller and wider, extending well below the box
+    // (white); the name underline segment is redrawn afterwards.
     const coverW = Math.min(page.getWidth() * 0.72, phW * 1.65 + 18);
-    const coverH = rh + size * (isCourse ? 0.7 : 1.3);
-    const coverY = ry - size * (isCourse ? 0.7 : 0.95);
+    const coverH = rh + size * 1.3;
+    const coverY = ry - size * 0.95;
     page.drawRectangle({
       x: clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4),
       y: coverY, width: coverW, height: coverH, color: box.cover,
@@ -438,22 +463,7 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
       thickness: 1.1, color: rgb(0.1, 0.25, 0.55),
     });
   }
-  if (isCertId) {
-    // Guarantee the label: cover any partial remnant ("CE") in the band
-    // above the value and redraw "CERTIFICATE ID" centred over it.
-    const label = 'CERTIFICATE ID';
-    const labelSize = clamp(size * 0.72, 6.5, 10);
-    const labelW = fonts.bold.widthOfTextAtSize(label, labelSize);
-    const bandY = ry + rh - 2;
-    page.drawRectangle({
-      x: centerX - labelW / 2 - 7, y: bandY,
-      width: labelW + 14, height: labelSize * 1.9, color: rgb(1, 1, 1),
-    });
-    page.drawText(label, {
-      x: centerX - labelW / 2, y: bandY + labelSize * 0.55,
-      size: labelSize, font: fonts.bold, color: rgb(0.15, 0.15, 0.15),
-    });
-  }
+
 }
 
 async function overlayCertificate(pdfBytes, presentation, boxes, values, certificateId) {
