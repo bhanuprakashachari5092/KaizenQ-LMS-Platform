@@ -1466,7 +1466,11 @@ class CourseService {
   }
 
   getCourseCheckpoint(courseId: string, userId = 'default_student'): CourseProgressCheckpoint | null {
-    const data = localStorage.getItem(`${this.checkpointKey}_${courseId}_${userId}`);
+    // Progress was keyed by slug in some screens and Firestore doc id in
+    // others; check the canonical slug alias too so both see one record.
+    const keys = [...new Set([String(courseId), resolveCourseSlug(String(courseId))])];
+    let data: string | null = null;
+    for (const k of keys) { data = localStorage.getItem(`${this.checkpointKey}_${k}_${userId}`); if (data) break; }
     if (data) {
       try {
         const parsed = JSON.parse(data);
@@ -1631,8 +1635,19 @@ class CourseService {
       }
       let learning: any = null;
       try {
-        const lp = await getDoc(doc(db, 'learning_progress', `${userId}_${courseId}`));
-        if (lp.exists()) learning = lp.data();
+        // learning_progress may exist under slug and/or doc-id keys; merge.
+        const aliasKeys = [...new Set([String(courseId), resolveCourseSlug(String(courseId)),
+          enrollment?.course_slug, enrollment?.course_id].filter(Boolean).map(String))];
+        const mergedLessons: string[] = [];
+        for (const k of aliasKeys) {
+          const lp = await getDoc(doc(db, 'learning_progress', `${userId}_${k}`));
+          if (!lp.exists()) continue;
+          const d: any = lp.data();
+          if (Array.isArray(d.completed_lessons)) mergedLessons.push(...d.completed_lessons.map(String));
+          if (!learning || clampProgressPercent(d.progress_percentage ?? d.progressPercentage ?? d.progress) >
+              clampProgressPercent(learning.progress_percentage ?? learning.progressPercentage ?? learning.progress)) learning = d;
+        }
+        if (learning) learning = { ...learning, completed_lessons: uniqStrings(mergedLessons) };
       } catch {}
       if (!enrollment && !learning) return local;
 

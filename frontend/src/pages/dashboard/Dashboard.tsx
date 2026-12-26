@@ -235,135 +235,66 @@ export const Dashboard: React.FC = () => {
   };
 
   // ================= CALCULATE LIVE USER LEARNING PROGRESS =================
+  // Same flattening as the course player (topics win over lessons, drafts
+  // excluded, ids deduped) and same slug/id alias keys, so dashboard %
+  // always matches player %. Previously both lessons+topics were counted
+  // (double denominator) and slug-keyed progress was invisible here.
   const coursesProgress = courses.map((course) => {
-    let totalUnits = 0;
+    const aliasKeys = [...new Set([String((course as any).slug || ''), String(course.id)].filter(Boolean))];
+    const completedSet = new Set<string>();
+    try {
+      const legacy = localStorage.getItem(`lms_completed_units_${course.id}`);
+      if (legacy) Object.entries(JSON.parse(legacy)).forEach(([k, v]) => { if (v) completedSet.add(String(k)); });
+      for (const k of aliasKeys) {
+        for (const key of [`shaivika_completed_${activeUserId}_${k}`, `shaivika_completed_${k}`]) {
+          const saved = localStorage.getItem(key);
+          if (saved) (JSON.parse(saved) as any[]).forEach((id) => completedSet.add(String(id)));
+        }
+      }
+    } catch {}
+    let checkpoint: any = null;
+    for (const k of aliasKeys) {
+      const cp = courseService.getCourseCheckpoint(k, activeUserId);
+      if (cp && (!checkpoint || cp.progressPercent > checkpoint.progressPercent)) checkpoint = cp;
+    }
+    (checkpoint?.completedSubtopics || []).forEach((id: any) => completedSet.add(String(id)));
+
+    const units: any[] = []; const seen = new Set<string>();
+    const addUnit = (u: any) => { if (!u || u.isDraft) return; const id = String(u.id ?? '');
+      if (!id || seen.has(id)) return; seen.add(id); units.push(u); };
+    (course.modules || []).forEach((m: any) => {
+      const topics = Array.isArray(m?.topics) ? m.topics.filter(Boolean) : [];
+      if (topics.length) topics.forEach((tp: any) =>
+        (tp.learningUnits || tp.units || tp.lessons || []).forEach(addUnit));
+      else (m?.lessons || []).forEach(addUnit);
+    });
+
+    let totalDurationHours = 0, completedDurationHours = 0;
+    const counts = { Video: [0,0], Reading: [0,0], Quiz: [0,0], Assignment: [0,0] } as Record<string, number[]>;
     let completedUnits = 0;
-    let totalDurationHours = 0;
-    let completedDurationHours = 0;
-    let totalVideos = 0;
-    let completedVideos = 0;
-    let totalReadings = 0;
-    let completedReadings = 0;
-    let totalQuizzes = 0;
-    let completedQuizzes = 0;
-    let totalAssignments = 0;
-    let completedAssignments = 0;
-
-    // Load completed units from legacy localStorage
-    let completedIds: Record<string, boolean> = {};
-    try {
-      const stored = localStorage.getItem(`lms_completed_units_${course.id}`);
-      if (stored) completedIds = JSON.parse(stored);
-    } catch {}
-
-    // Load completed lesson IDs from InCourseLearningView
-    let completedLessons: (string | number)[] = [];
-    try {
-      const savedCompletedStr = localStorage.getItem(`shaivika_completed_${activeUserId}_${course.id}`)
-                      || localStorage.getItem(`shaivika_completed_${course.id}`);
-      if (savedCompletedStr) completedLessons = JSON.parse(savedCompletedStr);
-    } catch {}
-
-    // Load checkpoint completed subtopics from CoursePlayerModal
-    const checkpoint = courseService.getCourseCheckpoint(String(course.id), activeUserId);
-    const completedSubtopics = checkpoint?.completedSubtopics || [];
-
-    if (course.modules) {
-      course.modules.forEach((m: any) => {
-        // Support m.lessons structure (InCourseLearningView)
-        if (m.lessons) {
-          m.lessons.forEach((l: any) => {
-            totalUnits++;
-            const hours = parseDurationToHours(l.duration || '30 mins');
-            totalDurationHours += hours;
-
-            const type = l.type || 'Video';
-            if (type === 'Video') totalVideos++;
-            else if (type === 'Reading') totalReadings++;
-            else if (type === 'Quiz') totalQuizzes++;
-            else if (type === 'Assignment') totalAssignments++;
-
-            const isDone =
-              completedIds[String(l.id)] ||
-              completedLessons.some((cId) => String(cId) === String(l.id)) ||
-              completedSubtopics.some((sId) => String(sId) === String(l.id)) ||
-              (checkpoint && checkpoint.progressPercent >= 100);
-
-            if (isDone) {
-              completedUnits++;
-              completedDurationHours += hours;
-              if (type === 'Video') completedVideos++;
-              else if (type === 'Reading') completedReadings++;
-              else if (type === 'Quiz') completedQuizzes++;
-              else if (type === 'Assignment') completedAssignments++;
-            }
-          });
-        }
-
-        // Support topics/learningUnits structure (Legacy / alternate)
-        if (m.topics) {
-          m.topics.forEach((t: any) => {
-            if (t.learningUnits) {
-              t.learningUnits.forEach((u: any) => {
-                totalUnits++;
-                const hours = parseDurationToHours(u.duration);
-                totalDurationHours += hours;
-
-                if (u.type === 'Video') totalVideos++;
-                else if (u.type === 'Reading') totalReadings++;
-                else if (u.type === 'Quiz') totalQuizzes++;
-                else if (u.type === 'Assignment') totalAssignments++;
-
-                const isDone =
-                  completedIds[String(u.id)] ||
-                  completedLessons.some((cId) => String(cId) === String(u.id)) ||
-                  completedSubtopics.some((sId) => String(sId) === String(u.id)) ||
-                  (checkpoint && checkpoint.progressPercent >= 100);
-
-                if (isDone) {
-                  completedUnits++;
-                  completedDurationHours += hours;
-                  if (u.type === 'Video') completedVideos++;
-                  else if (u.type === 'Reading') completedReadings++;
-                  else if (u.type === 'Quiz') completedQuizzes++;
-                  else if (u.type === 'Assignment') completedAssignments++;
-                }
-              });
-            }
-          });
-        }
-      });
-    }
-
+    units.forEach((u) => {
+      const hours = parseDurationToHours(u.duration || '30 mins');
+      totalDurationHours += hours;
+      const type = String(u.type || 'Video');
+      const bucket = counts[type] || counts.Video; bucket[0]++;
+      if (completedSet.has(String(u.id)) || checkpoint?.progressPercent >= 100) {
+        completedUnits++; completedDurationHours += hours; bucket[1]++;
+      }
+    });
+    const totalUnits = units.length;
     let percentage = totalUnits > 0 ? Math.round((completedUnits / totalUnits) * 100) : 0;
-    if (checkpoint && checkpoint.progressPercent >= 100) {
-      percentage = 100;
-    }
-    if (percentage === 100) {
-      completedUnits = totalUnits;
+    // Server/checkpoint progress (new device, no local lessons) must show too.
+    percentage = Math.max(percentage, clampProgressPercent(checkpoint?.progressPercent),
+      clampProgressPercent((course as any).progress));
+    if (percentage >= 100) { percentage = 100; completedUnits = totalUnits;
       completedDurationHours = totalDurationHours;
-      completedVideos = totalVideos;
-      completedReadings = totalReadings;
-      completedQuizzes = totalQuizzes;
-      completedAssignments = totalAssignments;
-    }
-
-    return {
-      course,
-      totalUnits,
-      completedUnits,
-      totalDurationHours,
-      completedDurationHours,
-      totalVideos,
-      completedVideos,
-      totalReadings,
-      completedReadings,
-      totalQuizzes,
-      completedQuizzes,
-      totalAssignments,
-      completedAssignments,
-      percentage
-    };
+      Object.values(counts).forEach((b) => { b[1] = b[0]; }); }
+    return { course, totalUnits, completedUnits, totalDurationHours, completedDurationHours,
+      totalVideos: counts.Video[0], completedVideos: counts.Video[1],
+      totalReadings: counts.Reading[0], completedReadings: counts.Reading[1],
+      totalQuizzes: counts.Quiz[0], completedQuizzes: counts.Quiz[1],
+      totalAssignments: counts.Assignment[0], completedAssignments: counts.Assignment[1],
+      percentage };
   });
 
   // Analytics Metrics
@@ -904,7 +835,7 @@ export const Dashboard: React.FC = () => {
   const totalXP = courseService.getUserXPPoints(activeUserId);
   const streakDays = new AchievementService().getStreaks(activeUserId).dailyStreak || 0;
   const overallProgress = enrolledCourses.length
-    ? Math.round(coursesProgress.filter((c) => enrolledCourses.some((e) => String(e.id) === String(c.course.id))).reduce((a, c) => a + c.percentage, 0) / enrolledCourses.length)
+    ? Math.round(coursesProgress.filter((c) => enrolledCourses.some((e) => String(e.id) === String(c.course.id) || String((e as any).slug || '') === String((c.course as any).slug || c.course.id))).reduce((a, c) => a + c.percentage, 0) / enrolledCourses.length)
     : 0;
   const recommendedCourses = courses.filter((c) => !enrolledCourses.some((e) => String(e.id) === String(c.id))).slice(0, 3);
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';

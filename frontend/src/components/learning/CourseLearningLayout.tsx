@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspens
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { isAdminUserEmail } from '@/utils/adminAuth';
-import { courseService, clampProgressPercent } from '@/services/courseService';
+import { courseService, clampProgressPercent, resolveCourseSlug } from '@/services/courseService';
+import { AchievementService } from '@/services/achievementService';
 import { enrollmentService } from '@/services/enrollmentService';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -43,6 +44,7 @@ function calculateEstimatedDuration(content: string): string {
 
 interface CourseLearningLayoutProps {
   courseId: string | number;
+  courseSlug?: string;
   courseTitle: string;
   modules: ModuleData[];
   onBackToCourse?: () => void;
@@ -62,6 +64,7 @@ interface CourseLearningLayoutProps {
  */
 export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
   courseId,
+  courseSlug,
   courseTitle,
   modules,
   onBackToCourse,
@@ -203,17 +206,24 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
   // Completed lessons are per-student: the old unscoped key leaked one
   // student's progress to the next student on the same device. Legacy key
   // is read once as a migration fallback, writes go to the scoped key.
-  const completedKey = `shaivika_completed_${studentUid}_${courseId}`;
-  const lastActiveKey = `shaivika_last_active_${studentUid}_${courseId}`;
+  // One canonical progress key (slug) everywhere; legacy id-keyed records
+  // are union-read so existing students keep their progress.
+  const progressCourseKey = resolveCourseSlug(String(courseSlug || courseId));
+  const aliasKeys = [...new Set([progressCourseKey, String(courseId), String(courseSlug || '')].filter(Boolean))];
+  const completedKey = `shaivika_completed_${studentUid}_${progressCourseKey}`;
+  const lastActiveKey = `shaivika_last_active_${studentUid}_${progressCourseKey}`;
   const readCompletedLocal = (): (string | number)[] => {
+    const merged = new Map<string, string | number>();
     try {
-      const saved = localStorage.getItem(completedKey)
-        || localStorage.getItem(`shaivika_completed_${courseId}`);
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+      for (const k of aliasKeys) {
+        for (const key of [`shaivika_completed_${studentUid}_${k}`, `shaivika_completed_${k}`]) {
+          const saved = localStorage.getItem(key);
+          const parsed = saved ? JSON.parse(saved) : [];
+          if (Array.isArray(parsed)) parsed.forEach((id: any) => merged.set(String(id), id));
+        }
+      }
+    } catch {}
+    return [...merged.values()];
   };
   const [completedLessonIds, setCompletedLessonIds] = useState<(string | number)[]>(readCompletedLocal);
   // Persist effects stay off until remote progress has loaded, otherwise
@@ -265,11 +275,13 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
       // Firestore: learning_progress + enrollment checkpoint (new device)
       try {
         if (db && studentUid && studentUid !== 'default_student') {
-          const snap = await getDoc(doc(db, 'learning_progress', `${studentUid}_${courseId}`));
-          const data = snap.exists() ? (snap.data() as any) : null;
-          if (data) {
-            addAll(data.completed_lessons);
-            if (data.last_lesson_id) resumeLessonId = String(data.last_lesson_id);
+          for (const k of aliasKeys) {
+            const snap = await getDoc(doc(db, 'learning_progress', `${studentUid}_${k}`));
+            const data = snap.exists() ? (snap.data() as any) : null;
+            if (data) {
+              addAll(data.completed_lessons);
+              if (data.last_lesson_id) resumeLessonId = String(data.last_lesson_id);
+            }
           }
         }
       } catch (err) {
@@ -277,7 +289,7 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
       }
       try {
         const checkpoint = await courseService.hydrateCourseCheckpointFromFirestore(
-          String(courseId), studentUid
+          progressCourseKey, studentUid
         );
         if (checkpoint) {
           addAll(checkpoint.completedSubtopics);
@@ -419,9 +431,9 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
   const hasNextLesson = activeIndex < allLessons.length - 1;
   const isCompleted = completedLessonIds.some((id) => String(id) === String(selectedLessonId));
 
-  const validCompletedCount = completedLessonIds.filter(
-    (id) => allLessons.some((l) => String(l.id) === String(id))
-  ).length;
+  const validCompletedCount = new Set(
+    completedLessonIds.map(String).filter((id) => allLessons.some((l) => String(l.id) === id))
+  ).size;
 
   const progressPercent = allLessons.length > 0
     ? Math.min(100, Math.round((validCompletedCount / allLessons.length) * 100))
@@ -587,14 +599,13 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
     try {
       localStorage.setItem(completedKey, JSON.stringify(completedLessonIds));
       // Only lessons that still exist count; no fake "/15" denominator.
-      const validCompleted = completedLessonIds.filter((id) =>
-        allLessons.some((l) => String(l.id) === String(id))
-      );
+      const validCompleted = [...new Set(completedLessonIds.map(String))]
+        .filter((id) => allLessons.some((l) => String(l.id) === id));
       const pct = clampProgressPercent((validCompleted.length / allLessons.length) * 100);
-      const existing = courseService.getCourseCheckpoint(String(courseId), studentUid);
+      const existing = courseService.getCourseCheckpoint(progressCourseKey, studentUid);
       const current = allLessons.find((l) => String(l.id) === String(selectedLessonId));
-      courseService.saveCourseCheckpoint(String(courseId), {
-        courseId: String(courseId),
+      courseService.saveCourseCheckpoint(progressCourseKey, {
+        courseId: progressCourseKey,
         progressPercent: pct,
         // Preserve the player's resume position instead of resetting to 0,0,0.
         lastModuleIdx: existing?.lastModuleIdx || 0,
@@ -602,7 +613,7 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
         lastSubtopicIdx: existing?.lastSubtopicIdx || 0,
         lastSubtopicTitle: current?.title || existing?.lastSubtopicTitle || 'Course Learning View',
         lastLessonId: selectedLessonId ? String(selectedLessonId) : existing?.lastLessonId,
-        completedSubtopics: completedLessonIds.map(String),
+        completedSubtopics: validCompleted,
         completedModules: existing?.completedModules || [],
         inProgressSubtopics: existing?.inProgressSubtopics || [],
         lastUpdated: new Date().toISOString(),
@@ -777,6 +788,7 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
         console.warn('[CourseLearningLayout] Local XP award notice:', err);
       }
 
+      try { new AchievementService().checkAndUpdateStreak(studentUid); } catch {}
       toast.success('🎉 +50 XP Claimed! Unit marked as complete!');
 
       try {
@@ -815,19 +827,20 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
       // 2. Direct Cloud Firestore Sync
       try {
         if (db && studentUid) {
-          const validUpdated = updated.filter((id) =>
-            allLessons.some((l) => String(l.id) === String(id))
-          );
+          const validUpdated = [...new Set(updated.map(String))]
+            .filter((id) => allLessons.some((l) => String(l.id) === id));
           const progressPercentage = allLessons.length > 0
             ? clampProgressPercent((validUpdated.length / allLessons.length) * 100)
             : 0;
           await setDoc(
-            doc(db, 'learning_progress', `${studentUid}_${courseId}`),
+            doc(db, 'learning_progress', `${studentUid}_${progressCourseKey}`),
             {
-              id: `${studentUid}_${courseId}`,
+              id: `${studentUid}_${progressCourseKey}`,
               user_id: studentUid,
               course_id: String(courseId),
-              completed_lessons: updated.map(String),
+              course_slug: progressCourseKey,
+              completed_lessons: validUpdated,
+              total_lessons: allLessons.length,
               // All aliases: dashboard/server read progress/progressPercentage,
               // older code read progress_percentage - keep them in sync.
               progress: progressPercentage,
