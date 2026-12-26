@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 import {
   Clock,
   Terminal as TerminalIcon,
@@ -23,7 +24,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { GamifiedObjectivesCard } from './GamifiedObjectivesCard';
 import { LazyViewport } from './LazyViewport';
 
-const Terminal = lazy(() => import('./Terminal').then(m => ({ default: m.Terminal })));
+const Terminal = lazyWithRecovery(() => import('./Terminal').then(m => ({ default: m.Terminal })));
 
 const TerminalSkeleton = () => (
   <div className="w-full h-80 bg-slate-950 rounded-2xl border border-slate-900 animate-pulse flex items-center justify-center">

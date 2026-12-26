@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
@@ -17,7 +18,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { SEOHead } from '../../components/seo/SEOHead';
 import { getOptimizedImageUrl } from '@/utils/imageOptimizer';
 
-const CheckoutModal = React.lazy(() =>
+const CheckoutModal = lazyWithRecovery(() =>
   import('../../components/courses/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
 );
 

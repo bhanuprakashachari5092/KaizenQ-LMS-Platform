@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -14,7 +15,7 @@ import { SiteFooter } from '@/components/common/SiteFooter';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
 // Lazy: the modal pulls framer-motion; only load it when a signed-in user
 // actually opens the sign-out dialog.
-const LogoutConfirmModal = lazy(() =>
+const LogoutConfirmModal = lazyWithRecovery(() =>
   import('@/components/common/LogoutConfirmModal').then((m) => ({
     default: m.LogoutConfirmModal,
   }))

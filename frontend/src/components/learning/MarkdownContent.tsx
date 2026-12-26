@@ -1,4 +1,5 @@
-import React, { useMemo, lazy, Suspense } from 'react';
+import React, { useMemo, Suspense } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -17,13 +18,13 @@ import { processCanonicalLessonContent } from '@/utils/lessonNormalizer';
 import '@/styles/markdown.css';
 
 // Lazy-loaded practice simulators to code-split heavy dependencies (sql.js, mermaid, terminal emulators)
-const SqlPlayground = lazy(() => import('./practice/SqlPlayground').then(m => ({ default: m.SqlPlayground || m.default })));
-const LinuxTerminalSimulator = lazy(() => import('./practice/LinuxTerminalSimulator').then(m => ({ default: m.LinuxTerminalSimulator || m.default })));
-const GitSandboxSimulator = lazy(() => import('./practice/GitSandboxSimulator').then(m => ({ default: m.GitSandboxSimulator || m.default })));
-const CodeEditorRunner = lazy(() => import('./practice/CodeEditorRunner').then(m => ({ default: m.CodeEditorRunner || m.default })));
-const WebReactPlayground = lazy(() => import('./practice/WebReactPlayground').then(m => ({ default: m.WebReactPlayground || m.default })));
-const KubernetesSimulator = lazy(() => import('./practice/KubernetesSimulator').then(m => ({ default: m.KubernetesSimulator || m.default })));
-const MermaidDiagram = lazy(() => import('./MermaidDiagram').then(m => ({ default: m.MermaidDiagram || m.default })));
+const SqlPlayground = lazyWithRecovery(() => import('./practice/SqlPlayground').then(m => ({ default: m.SqlPlayground || m.default })));
+const LinuxTerminalSimulator = lazyWithRecovery(() => import('./practice/LinuxTerminalSimulator').then(m => ({ default: m.LinuxTerminalSimulator || m.default })));
+const GitSandboxSimulator = lazyWithRecovery(() => import('./practice/GitSandboxSimulator').then(m => ({ default: m.GitSandboxSimulator || m.default })));
+const CodeEditorRunner = lazyWithRecovery(() => import('./practice/CodeEditorRunner').then(m => ({ default: m.CodeEditorRunner || m.default })));
+const WebReactPlayground = lazyWithRecovery(() => import('./practice/WebReactPlayground').then(m => ({ default: m.WebReactPlayground || m.default })));
+const KubernetesSimulator = lazyWithRecovery(() => import('./practice/KubernetesSimulator').then(m => ({ default: m.KubernetesSimulator || m.default })));
+const MermaidDiagram = lazyWithRecovery(() => import('./MermaidDiagram').then(m => ({ default: m.MermaidDiagram || m.default })));
 
 const SimulatorFallback: React.FC<{ label?: string }> = ({ label = 'practice simulator' }) => (
   <div className="my-6 p-6 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-center gap-3 text-xs text-slate-400 font-mono">

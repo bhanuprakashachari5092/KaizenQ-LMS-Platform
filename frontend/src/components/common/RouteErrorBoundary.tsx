@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouteError, isRouteErrorResponse, useNavigate, useLocation } from 'react-router-dom';
 import { AlertTriangle, RotateCcw, Home, BookOpen, Copy, Check } from 'lucide-react';
+import { recoverFromChunkError } from '@/lib/chunkRecovery';
 
 interface RouteErrorBoundaryProps {
   onReset?: () => void;
@@ -32,23 +33,11 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
     errorMessage = error;
   }
 
-  // Automatic recovery for stale dynamic import chunk caching after Vite production updates
+  // Automatic recovery for stale dynamic import chunks after a deploy.
+  // Time-based guard (shared): a permanent per-path session flag left this
+  // notice stuck after the second deploy in one session.
   useEffect(() => {
-    const isChunkFailure =
-      errorMessage.includes('dynamically imported module') ||
-      errorMessage.includes('Failed to fetch dynamically imported module') ||
-      errorMessage.includes('Loading chunk') ||
-      errorMessage.includes('Importing a module script failed');
-
-    if (isChunkFailure) {
-      const storageKey = `kaizenq_chunk_reload_${location.pathname}`;
-      const lastAttempt = sessionStorage.getItem(storageKey);
-      if (!lastAttempt) {
-        sessionStorage.setItem(storageKey, 'true');
-        console.warn('[RouteErrorBoundary] Detected stale dynamic chunk cache, refreshing page...');
-        window.location.reload();
-      }
-    }
+    recoverFromChunkError(new Error(errorMessage));
   }, [errorMessage, location.pathname]);
 
   // Technical debug log

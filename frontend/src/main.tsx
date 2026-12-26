@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import App from './App.tsx'
 import { HelmetProvider } from 'react-helmet-async'
+import { installChunkRecovery } from './lib/chunkRecovery'
+
+installChunkRecovery();
 
 if (typeof window !== 'undefined') {
   // Wake the Render AI backend during idle time so the first AI Tutor

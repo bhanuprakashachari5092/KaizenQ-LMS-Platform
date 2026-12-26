@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import { lazyNamedWithRecovery } from '@/lib/chunkRecovery';
 import { useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useCourses } from '@/contexts/CourseContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -19,34 +20,7 @@ const lazyComponent = <T extends Record<string, any>, K extends keyof T>(
   importFn: () => Promise<T>,
   name: K
 ) => {
-  const LazyComp = lazy(async () => {
-    try {
-      const mod = await importFn();
-      try { sessionStorage.removeItem(`chunk_failed_${String(name)}`); } catch {}
-      return { default: mod[name] };
-    } catch (error: any) {
-      // A deploy while the tab was open invalidates lazy chunk hashes:
-      // enrolling then opening the player fetched a deleted chunk and the
-      // route error boundary showed "Learning Experience Notice" for every
-      // course. Reload once to pick up the new bundle (same recovery the
-      // router lazyLoad already does).
-      const isChunkError =
-        error?.message?.includes('Failed to fetch dynamically imported module') ||
-        error?.message?.includes('Importing a module script failed') ||
-        error?.name === 'ChunkLoadError';
-      if (isChunkError) {
-        const key = `chunk_failed_${String(name)}`;
-        try {
-          if (!sessionStorage.getItem(key)) {
-            sessionStorage.setItem(key, 'true');
-            window.location.reload();
-            return { default: () => null };
-          }
-        } catch {}
-      }
-      throw error;
-    }
-  });
+  const LazyComp = lazyNamedWithRecovery(importFn, name);
   const ComponentWithSuspense = (props: any) => (
     <Suspense
       fallback={

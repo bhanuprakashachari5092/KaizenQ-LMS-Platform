@@ -1,12 +1,13 @@
-import React, { lazy, Suspense } from 'react';
+import React, { Suspense } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 
-const LinuxLabWorkspace = lazy(() => import('./terminal/LinuxLabWorkspace').then(m => ({ default: m.LinuxLabWorkspace })));
-const WindowsPowerShellTerminal = lazy(() => import('../labs/git/WindowsPowerShellTerminal').then(m => ({ default: m.WindowsPowerShellTerminal })));
-const SQLPracticeTerminal = lazy(() => import('./terminal/SQLPracticeTerminal').then(m => ({ default: m.SQLPracticeTerminal })));
-const PythonInterpreterTerminal = lazy(() => import('./terminal/PythonInterpreterTerminal').then(m => ({ default: m.PythonInterpreterTerminal })));
-const JavaConsoleTerminal = lazy(() => import('./terminal/JavaConsoleTerminal').then(m => ({ default: m.JavaConsoleTerminal })));
-const ReactPlaygroundTerminal = lazy(() => import('./terminal/ReactPlaygroundTerminal').then(m => ({ default: m.ReactPlaygroundTerminal })));
-const CCompilerTerminal = lazy(() => import('./terminal/CCompilerTerminal').then(m => ({ default: m.CCompilerTerminal })));
+const LinuxLabWorkspace = lazyWithRecovery(() => import('./terminal/LinuxLabWorkspace').then(m => ({ default: m.LinuxLabWorkspace })));
+const WindowsPowerShellTerminal = lazyWithRecovery(() => import('../labs/git/WindowsPowerShellTerminal').then(m => ({ default: m.WindowsPowerShellTerminal })));
+const SQLPracticeTerminal = lazyWithRecovery(() => import('./terminal/SQLPracticeTerminal').then(m => ({ default: m.SQLPracticeTerminal })));
+const PythonInterpreterTerminal = lazyWithRecovery(() => import('./terminal/PythonInterpreterTerminal').then(m => ({ default: m.PythonInterpreterTerminal })));
+const JavaConsoleTerminal = lazyWithRecovery(() => import('./terminal/JavaConsoleTerminal').then(m => ({ default: m.JavaConsoleTerminal })));
+const ReactPlaygroundTerminal = lazyWithRecovery(() => import('./terminal/ReactPlaygroundTerminal').then(m => ({ default: m.ReactPlaygroundTerminal })));
+const CCompilerTerminal = lazyWithRecovery(() => import('./terminal/CCompilerTerminal').then(m => ({ default: m.CCompilerTerminal })));
 
 interface TerminalProps {
   initialCommands?: Array<{ command: string; description: string }>;

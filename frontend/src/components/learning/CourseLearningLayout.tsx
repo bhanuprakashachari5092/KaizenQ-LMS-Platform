@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import { lazyNamedWithRecovery } from '@/lib/chunkRecovery';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { isAdminUserEmail } from '@/utils/adminAuth';
@@ -24,27 +25,7 @@ import { useCourseExitGuard } from '@/hooks/useCourseExitGuard';
 import { AssessmentQuiz } from './AssessmentQuiz';
 import { buildModuleAssessment } from '@/services/assessmentQuestions';
 
-const AITutorDrawer = lazy(async () => {
-  try {
-    const m = await import('./AITutorDrawer');
-    try { sessionStorage.removeItem('chunk_failed_AITutorDrawer'); } catch {}
-    return { default: m.AITutorDrawer };
-  } catch (error: any) {
-    const isChunkError =
-      error?.message?.includes('Failed to fetch dynamically imported module') ||
-      error?.message?.includes('Importing a module script failed');
-    if (isChunkError) {
-      try {
-        if (!sessionStorage.getItem('chunk_failed_AITutorDrawer')) {
-          sessionStorage.setItem('chunk_failed_AITutorDrawer', 'true');
-          window.location.reload();
-          return { default: () => null };
-        }
-      } catch {}
-    }
-    throw error;
-  }
-});
+const AITutorDrawer = lazyNamedWithRecovery(() => import('./AITutorDrawer'), 'AITutorDrawer');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 

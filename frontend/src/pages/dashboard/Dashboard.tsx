@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { lazyNamedWithRecovery } from '@/lib/chunkRecovery';
 import { useSearchParams, Link, Navigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -38,10 +39,7 @@ const lazyComponent = <T extends Record<string, any>, K extends keyof T>(
   name: K
 ) => {
 
-  const LazyComp = lazy(async () => {
-    const mod = await importFn();
-    return { default: mod[name] };
-  });
+  const LazyComp = lazyNamedWithRecovery(importFn, name);
   const ComponentWithSuspense = (props: any) => (
     <Suspense
       fallback={

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { lazyWithRecovery } from '@/lib/chunkRecovery';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -37,10 +38,10 @@ import { webNotificationService } from '@/services/webNotificationService';
 import { notificationService } from '@/services/notificationService';
 import { isAdminUserEmail } from '@/utils/adminAuth';
 
-const ResumeBuilder = React.lazy(() =>
+const ResumeBuilder = lazyWithRecovery(() =>
   import('@/components/courses/ResumeBuilder').then((m) => ({ default: m.ResumeBuilder }))
 );
-const PortfolioBuilder = React.lazy(() =>
+const PortfolioBuilder = lazyWithRecovery(() =>
   import('@/components/portfolio/PortfolioBuilder').then((m) => ({ default: m.PortfolioBuilder }))
 );
 
