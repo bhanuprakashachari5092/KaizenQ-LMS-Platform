@@ -84,6 +84,16 @@ export async function loadTutorSession(): Promise<TutorSessionTurn[]> {
   } catch { return []; }
 }
 
+/** Clear own saved tutor session (Clear Chat); no-op signed out. */
+export async function clearTutorSession(): Promise<void> {
+  const uid = firebaseAuth?.currentUser?.uid;
+  if (!db || !uid) return;
+  try {
+    const { doc, deleteDoc } = await import('firebase/firestore');
+    await deleteDoc(doc(db, 'tutorSessions', uid));
+  } catch {}
+}
+
 export interface TutorSource {
   index: number;
   courseSlug: string;
@@ -145,6 +155,7 @@ async function _askAiTutorOnce(
     const data = await res.json().catch(() => ({}));
     if (res.status === 429) throw new Error(String(data?.detail || '').includes('Daily') ? 'daily-quota' : 'rate-limit');
     if (res.status === 401) throw new Error('sign-in-required');
+    if (res.status === 502 || res.status === 503 || res.status === 504) throw new Error('ai-busy');
     if (!res.ok) throw new Error(`http-${res.status}`);
     if (!data?.answer) throw new Error('empty');
     return {
