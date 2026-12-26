@@ -4,7 +4,7 @@ import { sanitizeJsonPayload } from '../utils/adminDataSanitizer';
 import { processCanonicalLessonContent } from '../utils/lessonNormalizer';
 export type { ICourse };
 import { API_BASE_URL, API_CONFIGURED } from '../config/api';
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, firebaseAuth } from '../lib/firebase';
 import { firebaseStorage } from '@/lib/firebaseStorage';
@@ -2564,8 +2564,10 @@ class CourseService {
         ]).then((r) => r.flat()),
         Promise.all(['user_id', 'userId', 'student_id', 'studentId']
           .map((f) => queryRows('learning_progress', f, userId))).then((r) => r.flat()),
-        Promise.all(['studentId', 'user_id', 'student_id', 'userId']
-          .map((f) => queryRows('certificates', f, userId))).then((r) => r.flat()),
+        Promise.all([
+          ...['studentId', 'user_id', 'student_id', 'userId'].map((f) => queryRows('certificates', f, userId)),
+          ...(email ? ['studentEmail', 'student_email', 'email'].map((f) => queryRows('certificates', f, email)) : []),
+        ]).then((r) => r.flat()),
       ]);
 
       const seenDocs = new Set<string>();
@@ -2630,7 +2632,17 @@ class CourseService {
         String(c.id).toLowerCase() === key ||
         String((c as any).slug || '').toLowerCase() === key ||
         String(c.title || '').toLowerCase() === key);
-      if (!course) continue;
+      if (!course) {
+        // Never drop a proven enrollment/progress/certificate record just
+        // because the local catalogue shape changed (id vs slug vs title).
+        const fallback = {
+          id: record.courseId, slug: record.courseId,
+          title: String(record.courseId).replace(/[-_]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()),
+          progress: clampProgressPercent(record.progress), isEnrolled: true,
+        } as unknown as ICourse;
+        enrolledByCourse.set(String(record.courseId), fallback);
+        continue;
+      }
       const prev = enrolledByCourse.get(String(course.id));
       enrolledByCourse.set(String(course.id), {
         ...course,
@@ -2639,6 +2651,36 @@ class CourseService {
       } as ICourse);
     }
     return Array.from(enrolledByCourse.values());
+  }
+
+  /** Real-time dashboard updates: Firestore listeners on the student's
+   *  enrollments / learning_progress / certificates. Any change re-runs
+   *  getEnrolledCourses (debounced) so progress shows without refresh. */
+  subscribeEnrolledCourses(userId: string, userEmail: string | null | undefined,
+    onChange: (courses: ICourse[]) => void): () => void {
+    if (!db || !userId || userId === 'default_student') return () => {};
+    const email = String(userEmail || '').trim().toLowerCase();
+    let timer: any = null; let stopped = false;
+    const refresh = () => {
+      if (stopped) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        this.getEnrolledCourses(userId, email).then((c) => { if (!stopped) onChange(c); }).catch(() => {});
+      }, 250);
+    };
+    const specs: Array<[string, string, string]> = [
+      ['enrollments', 'user_id', userId],
+      ['learning_progress', 'user_id', userId],
+      ['certificates', 'studentId', userId],
+      ...(email ? [['certificates', 'studentEmail', email] as [string, string, string]] : []),
+    ];
+    const unsubs = specs.map(([coll, field, value]) => {
+      try {
+        return onSnapshot(query(collection(db, coll), where(field, '==', value)),
+          () => refresh(), () => {});
+      } catch { return () => {}; }
+    });
+    return () => { stopped = true; clearTimeout(timer); unsubs.forEach((u) => { try { u(); } catch {} }); };
   }
 
   async updateCourseProgress(courseId: string, progress: number, userId = 'default_student'): Promise<void> {

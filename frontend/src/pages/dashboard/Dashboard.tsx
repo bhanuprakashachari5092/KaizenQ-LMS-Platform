@@ -144,7 +144,13 @@ export const Dashboard: React.FC = () => {
 
   useEffect(() => {
     loadDashboardData();
-  }, [loadDashboardData]);
+    // Real-time: progress/enrollment/certificate changes in Firestore
+    // refresh the dashboard without a manual reload.
+    const unsub = courseService.subscribeEnrolledCourses(
+      activeUserId, user?.email || userProfile?.email,
+      (enrolled) => setEnrolledCourses(enrolled));
+    return unsub;
+  }, [loadDashboardData, activeUserId, user?.email, userProfile?.email]);
 
   useEffect(() => {
     const handleCourseSync = () => {
