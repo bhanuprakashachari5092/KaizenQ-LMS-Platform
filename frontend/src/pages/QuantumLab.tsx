@@ -169,7 +169,8 @@ function BlochCanvas({ vec, label, sub }: { vec: [number, number, number]; label
 type Step = { label: string; gate: string; q?: number; a?: number; b?: number; deg?: number };
 const btn: React.CSSProperties = { padding: '11px 16px', borderRadius: 12, border: '1px solid #c4b5fd', background: '#fff', fontWeight: 800, cursor: 'pointer', minHeight: 46, fontSize: 15 };
 const primary: React.CSSProperties = { ...btn, background: 'linear-gradient(135deg,#7c3aed,#f97316)', color: '#fff', border: 'none' };
-const card: React.CSSProperties = { background: '#fff', border: '1px solid #e9d5ff', borderRadius: 20, padding: 20, boxShadow: '0 10px 30px rgba(76,29,149,.08)' };
+/* Sections sit directly on the full-page background — no boxed cards. */
+const card: React.CSSProperties = { background: 'transparent', border: 'none', borderRadius: 0, padding: '8px 0', boxShadow: 'none', maxWidth: 1240, marginLeft: 'auto', marginRight: 'auto', width: '100%' };
 const mono: React.CSSProperties = { fontFamily: 'ui-monospace,monospace' };
 
 export function QuantumLab() {
@@ -272,10 +273,13 @@ export function QuantumLab() {
   const totalShots = Object.values(shots).reduce((a, b) => a + b, 0);
 
   return (
-    <main style={{ maxWidth: 1240, margin: '0 auto', padding: '28px 16px 64px', fontFamily: 'system-ui,sans-serif', color: '#1e1b4b', background: 'linear-gradient(180deg,#eef2ff,#fff7ed)' }}>
-      <h1 style={{ fontSize: 'clamp(30px,6vw,54px)', margin: '8px 0' }}>⚛️ Quantum Lab <span style={{ fontSize: 16, background: '#7c3aed', color: '#fff', borderRadius: 999, padding: '4px 12px', verticalAlign: 'middle' }}>ADVANCED</span></h1>
-      <p style={{ fontSize: 17, maxWidth: 860 }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — with live equations at every step. <b>{xp} XP</b> 🏆</p>
-      <p style={{ opacity: .8 }}>Exact state-vector simulation (not real hardware). Create bits → convert them to qubits → experiment with quantum gates.</p>
+    <main style={{ width: '100%', maxWidth: 'none', margin: 0, minHeight: '100vh', padding: '28px clamp(16px,4vw,56px) 64px', boxSizing: 'border-box', fontFamily: 'system-ui,sans-serif', color: '#1e1b4b',
+      backgroundColor: '#eef2ff',
+      backgroundImage: 'radial-gradient(circle at 15% 0%, rgba(124,58,237,.22), transparent 42%), radial-gradient(circle at 88% 12%, rgba(249,115,22,.20), transparent 40%), radial-gradient(rgba(76,29,149,.14) 1px, transparent 1px), linear-gradient(180deg,#e0e7ff 0%,#eef2ff 38%,#fff7ed 100%)',
+      backgroundSize: 'auto, auto, 26px 26px, auto' }}>
+      <h1 style={{ fontSize: 'clamp(30px,6vw,54px)', margin: '8px auto', maxWidth: 1240 }}>⚛️ Quantum Lab <span style={{ fontSize: 16, background: '#7c3aed', color: '#fff', borderRadius: 999, padding: '4px 12px', verticalAlign: 'middle' }}>ADVANCED</span></h1>
+      <p style={{ fontSize: 17, maxWidth: 1240, margin: '0 auto' }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — with live equations at every step. <b>{xp} XP</b> 🏆</p>
+      <p style={{ opacity: .8, maxWidth: 1240, margin: '10px auto 0' }}>Exact state-vector simulation (not real hardware). Create bits → convert them to qubits → experiment with quantum gates.</p>
 
       <section style={{ ...card, marginTop: 18 }}>
         <h2>1️⃣ Create Bits (1–3) or Choose a Preset Experiment</h2>
@@ -300,7 +304,7 @@ export function QuantumLab() {
         </div>
       </section>
 
-      <section style={{ ...card, marginTop: 18, background: '#171233', color: '#fff' }}>
+      <section style={{ ...card, marginTop: 18, background: 'rgba(23,18,51,.94)', color: '#fff', borderRadius: 20, padding: '20px clamp(16px,3vw,28px)', boxSizing: 'border-box' }}>
         <h2 style={{ marginTop: 0 }}>🧮 Auto Equation — Dirac Notation (live)</h2>
         <div style={{ ...mono, fontSize: 'clamp(14px,3.2vw,20px)', lineHeight: 1.75, wordBreak: 'break-word' }}>
           <div>{equation}</div>
@@ -371,7 +375,7 @@ export function QuantumLab() {
           <p style={{ fontSize: 14 }}>Entropy 0 = pure/separate qubit. Entropy 1 = maximally entangled (each qubit in a Bell/GHZ state).</p>
         </section>
 
-        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 18, marginTop: 18 }}>
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(300px,100%),1fr))', gap: 28, marginTop: 18, maxWidth: 1240, marginLeft: 'auto', marginRight: 'auto', width: '100%' }}>
           <div style={card}>
             <h2>4️⃣ Gates</h2>
             <label>Qubit: </label>
