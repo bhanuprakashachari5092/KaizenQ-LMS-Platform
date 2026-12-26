@@ -2,10 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Award, Copy, Download, Share2, X, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import QRCode from 'qrcode';
 import type { Certificate } from '../../services/achievementService';
 import { useAuth } from '@/contexts/AuthContext';
-import { BHANU_SIGNATURE_PNG } from './certificateSignature';
 
 interface CertificatePreviewModalProps {
   certificate: Certificate;
@@ -29,20 +27,19 @@ function parseCertDate(value?: string): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function formatMasterDate(d: Date): string {
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}-${mm}-${d.getFullYear()}`;
-}
-
 export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = ({
   certificate,
   onClose,
 }) => {
   const { user, userProfile } = useAuth();
   const [copied, setCopied] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState('');
   const [downloading, setDownloading] = useState(false);
+  // Preview = the ACTUAL server-generated PDF (Manoj's Google Slides
+  // template), fetched inline. Never a hardcoded look-alike design.
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewRetry, setPreviewRetry] = useState(0);
 
   const studentName =
     certificate.studentName ||
@@ -74,7 +71,6 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
   // an unparseable stored date falls back to today only for official certs
   // whose record predates the completionDate field.
   const parsedDate = parseCertDate(certificate.completionDate);
-  const displayDate = parsedDate ? formatMasterDate(parsedDate) : formatMasterDate(new Date());
   const issueYear = (parsedDate || new Date()).getFullYear();
   const issueMonth = (parsedDate || new Date()).getMonth() + 1;
 
@@ -85,11 +81,32 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
   useEffect(() => {
     if (!isOfficial) return;
     let cancelled = false;
-    QRCode.toDataURL(shareUrl, { width: 360, margin: 1, color: { dark: '#0a1a3f', light: '#ffffff' } })
-      .then((url) => { if (!cancelled) setQrDataUrl(url); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [isOfficial, shareUrl]);
+    let objectUrl = '';
+    setPreviewLoading(true);
+    setPreviewError('');
+    (async () => {
+      try {
+        let token: string | null = null;
+        if (user) { try { token = await user.getIdToken(); } catch {} }
+        const res = await fetch(
+          `/api/certificates/download?certificateId=${encodeURIComponent(verificationId)}&preview=1`,
+          { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        );
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.templateError || data.error || 'Certificate preview could not be generated.');
+        }
+        const blob = await res.blob();
+        objectUrl = URL.createObjectURL(blob);
+        if (!cancelled) setPreviewUrl(objectUrl);
+      } catch (err: any) {
+        if (!cancelled) setPreviewError(err?.message || 'Certificate preview could not be generated.');
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    })();
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [isOfficial, verificationId, user, previewRetry]);
 
   const linkedInCertUrl = `https://www.linkedin.com/profile/add?startTask=CERTIFICATION_NAME&name=${encodeURIComponent(
     courseTitle
@@ -117,7 +134,7 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
     }
   };
 
-  // Download the official master-template PDF from the API (owner token).
+  // Download the official Google Slides template PDF from the API (owner token).
   const handleDownloadPdf = async () => {
     if (!isOfficial || downloading) return;
     setDownloading(true);
@@ -132,7 +149,7 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Download failed. Please try again.');
+        throw new Error(data.templateError || data.error || 'Download failed. Please try again.');
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -150,10 +167,6 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
       setDownloading(false);
     }
   };
-
-  const navy = '#0a1a3f';
-  const gold = '#c1912c';
-  const grey = '#4a505c';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -189,123 +202,40 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
           </div>
         )}
 
-        {/* Master certificate design (same as server PDF): navy/gold A4 landscape */}
-        <div
-          className="relative w-full overflow-hidden select-none"
-          style={{ aspectRatio: '297 / 210', background: '#fdfbf4', color: navy, fontFamily: 'Georgia, "Times New Roman", serif' }}
-        >
-          <div className="absolute inset-[1.6%] pointer-events-none" style={{ border: `2px solid ${gold}` }} />
-          <div className="absolute inset-[2.6%] pointer-events-none" style={{ border: '1px solid #deb860' }} />
-          {/* Navy corner accents */}
-          {[
-            'top-[1.6%] left-[1.6%]',
-            'top-[1.6%] right-[1.6%] -scale-x-100',
-            'bottom-[1.6%] left-[1.6%] -scale-y-100',
-            'bottom-[1.6%] right-[1.6%] -scale-100',
-          ].map((pos) => (
-            <div
-              key={pos}
-              className={`absolute ${pos} pointer-events-none`}
-              style={{
-                width: '7%', aspectRatio: '1', background: navy,
-                clipPath: 'polygon(0 0, 100% 0, 0 100%)',
-              }}
-            />
-          ))}
-
-          {/* Logos */}
-          <div className="absolute flex items-center" style={{ top: '5%', left: '5.5%', gap: '0.4em' }}>
-            <img src="/brand/kaizenq-logo.webp" alt="KaizenQ" style={{ height: 'clamp(18px, 4.5vw, 44px)', width: 'auto' }} />
-            <div style={{ fontFamily: 'system-ui, sans-serif', lineHeight: 1.05 }}>
-              <div style={{ fontWeight: 800, fontSize: 'clamp(10px, 2.2vw, 22px)', color: navy }}>Kaizen Q</div>
-              <div style={{ fontSize: 'clamp(5px, 0.9vw, 9px)', letterSpacing: '0.22em', color: grey }}>LEARN. GROW. SUCCEED.</div>
-            </div>
+        {/* Actual issued certificate: server-generated PDF from Manoj's
+            Google Slides template. On failure show the real error — never
+            a substitute design presented as the official certificate. */}
+        {isOfficial && (certificate as any).templateError && !previewUrl && (
+          <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+            <strong>Certificate template generation failed.</strong> Your certificate ID {verificationId} is
+            registered and valid, but the PDF could not be generated from the official template yet.
+            <span className="block mt-1 font-mono text-[11px] break-words">{String((certificate as any).templateError)}</span>
           </div>
-          <img
-            src="/brand/shaivika-logo.png"
-            alt="Shaivika Groups"
-            className="absolute"
-            style={{ top: '4.5%', right: '5.5%', height: 'clamp(20px, 5vw, 52px)', width: 'auto' }}
-          />
-
-          {/* Title */}
-          <div className="absolute inset-x-0 text-center" style={{ top: '9%' }}>
-            <div style={{ fontWeight: 700, letterSpacing: '0.08em', fontSize: 'clamp(18px, 5.2vw, 52px)', lineHeight: 1.05 }}>CERTIFICATE</div>
-            <div className="flex items-center justify-center" style={{ gap: '0.6em', marginTop: '0.15em' }}>
-              <span style={{ height: 2, width: '12%', background: gold }} />
-              <span style={{ color: gold, fontWeight: 700, letterSpacing: '0.28em', fontSize: 'clamp(10px, 2.8vw, 28px)' }}>OF COMPLETION</span>
-              <span style={{ height: 2, width: '12%', background: gold }} />
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, letterSpacing: '0.3em', fontSize: 'clamp(7px, 1.6vw, 16px)', marginTop: '0.7em' }}>
-              PROUDLY PRESENTED TO
-            </div>
-            <div style={{ fontStyle: 'italic', fontSize: 'clamp(16px, 4.6vw, 46px)', lineHeight: 1.15, marginTop: '0.1em', padding: '0 6%' }}>
-              {studentName}
-            </div>
-            <div className="mx-auto" style={{ height: 2, width: '44%', background: gold, marginTop: '0.2em' }} />
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(8px, 1.9vw, 19px)', marginTop: '0.6em' }}>
-              Has successfully completed the
-            </div>
-            <div style={{ fontWeight: 700, textTransform: 'uppercase', fontSize: 'clamp(13px, 4vw, 40px)', lineHeight: 1.15, padding: '0 5%' }}>
-              {courseTitle}
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(7px, 1.5vw, 15px)', marginTop: '0.5em', padding: '0 8%' }}>
-              including all modules, hands-on exercises, projects and assessments of this course.
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 700, color: '#102a6e', fontSize: 'clamp(8px, 1.7vw, 17px)', marginTop: '0.35em' }}>
-              We congratulate you for your dedication and achievement.
-            </div>
+        )}
+        {isOfficial && (
+          <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950" style={{ aspectRatio: '297 / 210' }}>
+            {previewUrl ? (
+              <iframe title={`KaizenQ certificate ${verificationId}`} src={previewUrl} className="absolute inset-0 w-full h-full" />
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                {previewLoading ? (
+                  <>
+                    <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Generating your official certificate…</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">Certificate preview unavailable</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md break-words">{previewError || 'Please try again in a minute.'}</p>
+                    <button type="button" onClick={() => setPreviewRetry((n) => n + 1)} className="px-3.5 py-2 rounded-lg bg-[#0a1a3f] text-white text-xs font-semibold cursor-pointer">
+                      Retry
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
-
-          {/* Bottom row: signature | seal + date | QR */}
-          <div className="absolute text-center" style={{ left: '6%', bottom: '5%', width: '27%' }}>
-            <img src={BHANU_SIGNATURE_PNG} alt="R Bhanu Prakash Achari signature" className="mx-auto" style={{ height: 'clamp(16px, 4.2vw, 42px)', width: 'auto' }} />
-            <div style={{ height: 2, background: gold, margin: '0.2em 8% 0.35em' }} />
-            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 800, fontSize: 'clamp(7px, 1.5vw, 15px)' }}>R BHANU PRAKASH ACHARI</div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(6px, 1.3vw, 13px)' }}>CO-FOUNDER</div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(6px, 1.3vw, 13px)' }}>KAIZENQ</div>
-          </div>
-
-          <div className="absolute text-center" style={{ left: '50%', transform: 'translateX(-50%)', bottom: '4.5%', width: '24%' }}>
-            <div
-              className="mx-auto flex flex-col items-center justify-center rounded-full"
-              style={{
-                width: 'clamp(44px, 10vw, 104px)', aspectRatio: '1', background: navy,
-                border: `3px solid ${gold}`, color: '#deb860', fontFamily: 'system-ui, sans-serif',
-              }}
-            >
-              <div style={{ fontSize: 'clamp(6px, 1.2vw, 12px)' }}>★</div>
-              <div style={{ fontWeight: 800, fontSize: 'clamp(7px, 1.6vw, 16px)', lineHeight: 1.1 }}>KAIZENQ</div>
-              <div style={{ fontWeight: 700, fontSize: 'clamp(6px, 1.2vw, 12px)' }}>CERTIFIED</div>
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 800, fontSize: 'clamp(9px, 2vw, 20px)', marginTop: '0.3em' }}>
-              {isOfficial ? displayDate : '—'}
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(6px, 1.2vw, 12px)', letterSpacing: '0.08em' }}>
-              DATE OF COMPLETION
-            </div>
-          </div>
-
-          <div className="absolute text-center" style={{ right: '6%', bottom: '5%', width: '27%' }}>
-            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 700, color: grey, fontSize: 'clamp(6px, 1.3vw, 13px)', letterSpacing: '0.06em' }}>
-              VERIFY CERTIFICATE
-            </div>
-            <div
-              className="mx-auto bg-white flex items-center justify-center"
-              style={{ width: 'clamp(44px, 9.5vw, 96px)', aspectRatio: '1', border: `2px solid ${gold}`, borderRadius: 6, marginTop: '0.3em', padding: 3 }}
-            >
-              {isOfficial && qrDataUrl
-                ? <img src={qrDataUrl} alt="Verify certificate QR" className="w-full h-full" />
-                : <span style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 10 }}>QR</span>}
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 800, fontSize: 'clamp(7px, 1.4vw, 14px)', marginTop: '0.35em' }}>
-              {isOfficial ? `Certificate ID: ${verificationId}` : 'Certificate ID: pending claim'}
-            </div>
-            <div style={{ fontFamily: 'system-ui, sans-serif', color: grey, fontSize: 'clamp(6px, 1.2vw, 12px)' }}>
-              Scan QR or visit kaizenq.in
-            </div>
-          </div>
-        </div>
+        )}
 
         {/* Footer Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

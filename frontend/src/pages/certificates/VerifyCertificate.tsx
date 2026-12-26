@@ -11,7 +11,7 @@ import {
   Search,
   Printer,
 } from 'lucide-react';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { API_BASE_URL, API_CONFIGURED, ensureJsonResponse } from '@/config/api';
 import { db } from '@/lib/firebase';
 import { AnimatedFeedbackCard } from '@/components/common/AnimatedFeedbackCard';
@@ -54,7 +54,28 @@ export const VerifyCertificate: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        // 1. Check Java backend API (only when a real backend is configured;
+        // 1. Same-origin registry API (Admin SDK field lookup). Registry
+        //    docs are keyed uid_courseId with KQ-YYYY-XXXX in the
+        //    certificateId/verificationId fields — a doc-id fetch by the
+        //    public ID never matches (QR scans showed "not found").
+        try {
+          const res = await fetch(`/api/certificates/verify?certificateId=${encodeURIComponent(certId.trim())}`);
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (data.success && data.certificate) {
+              const c = data.certificate;
+              setCertificate({
+                ...c,
+                issueDate: c.issueDate
+                  ? new Date(c.issueDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                  : c.completionDate || '',
+              });
+              return;
+            }
+          }
+        } catch {}
+
+        // 2. Java backend API (only when a real backend is configured;
         //    never parse the SPA HTML shell as a verification result)
         try {
           if (API_CONFIGURED) {
@@ -71,21 +92,33 @@ export const VerifyCertificate: React.FC = () => {
           }
         } catch {}
 
-        // 2. Check Firestore certificates collection if configured
+        // 3. Firestore field query (rules permitting), then legacy doc-id.
         if (db) {
           try {
-            const snap = await getDoc(doc(db, 'certificates', certId));
-            if (snap.exists()) {
-              const data = snap.data() as any;
-              const issuedAt = data.issuedAt || data.issued_at;
+            const wanted = [...new Set([certId.trim(), certId.trim().toUpperCase()])];
+            let found: any = null;
+            for (const field of ['certificateId', 'verificationId']) {
+              for (const value of wanted) {
+                const qs = await getDocs(query(collection(db, 'certificates'), where(field, '==', value), limit(1)));
+                if (!qs.empty) { found = qs.docs[0]; break; }
+              }
+              if (found) break;
+            }
+            if (!found) {
+              const snap = await getDoc(doc(db, 'certificates', certId.trim()));
+              if (snap.exists()) found = snap;
+            }
+            if (found) {
+              const data = found.data() as any;
+              const issuedAt = data.issueDate || data.issuedAt || data.issued_at;
               setCertificate({
-                certificateId: data.verificationId || data.verification_id || snap.id,
-                verificationId: data.verificationId || data.verification_id || snap.id,
+                certificateId: data.certificateId || data.verificationId || data.verification_id || found.id,
+                verificationId: data.verificationId || data.certificateId || data.verification_id || found.id,
                 studentName: data.studentName || data.student_name,
-                courseTitle: data.courseTitle || data.course_title,
+                courseTitle: data.courseTitle || data.courseName || data.course_title,
                 instructorName: data.instructorName || 'KaizenQ Academic Board',
-                issueDate: issuedAt ? new Date(issuedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : '',
-                status: 'VALID',
+                issueDate: issuedAt ? new Date(issuedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : data.completionDate || '',
+                status: String(data.status || '').toLowerCase() === 'revoked' ? 'REVOKED' : 'VALID',
               });
               return;
             }
@@ -137,7 +170,7 @@ export const VerifyCertificate: React.FC = () => {
             type="text"
             value={lookupInput}
             onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Enter Certificate Verification ID (e.g. KQ-LINUX-STU-...)..."
+            placeholder="Enter Certificate Verification ID (e.g. KQ-2026-0001)..."
             className="w-full h-10 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-hidden focus:border-indigo-500"
           />
         </div>

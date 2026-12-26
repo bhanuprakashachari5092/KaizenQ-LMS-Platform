@@ -3,11 +3,13 @@
  * Requires Authorization: Bearer <Firebase ID token> of the certificate
  * owner (or an admin profile). Serves the Google Slides template PDF saved
  * in Drive at claim time; certificates issued before the Slides template
- * are generated + saved on first download. Falls back to the built-in
- * master PDF if Slides/Drive is unavailable.
+ * are generated + saved on first download/preview. ?preview=1 serves the
+ * same PDF inline for the modal preview. If Slides/Drive generation fails
+ * this returns 502 { templateError, credentialSource } — it must NEVER
+ * silently substitute the old built-in design (Manoj, 26 Dec 2026).
  */
-import { generateCertificatePdf, getAdmin, verifyBearerToken } from '../_lib/certificate.js';
-import { downloadDrivePdf, generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
+import { getAdmin, verifyBearerToken } from '../_lib/certificate.js';
+import { credentialSource, downloadDrivePdf, generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
 
 export default async (req, res) => {
   if (req.method !== 'GET') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -47,22 +49,29 @@ export default async (req, res) => {
             googleDriveLink: slides.driveLink,
             certificateTemplate: 'google-slides',
             certificatePdfUpdatedAt: new Date().toISOString(),
+            lastTemplateError: null,
           }, { merge: true });
         }
       }
     } catch (e) {
-      console.error(`[certificates] Google Slides/Drive download failed for ${certificateId}, using fallback PDF:`, e.message);
-    }
-    if (!pdfBytes) {
-      pdfBytes = await generateCertificatePdf({
-        studentName: cert.studentName,
-        courseTitle: cert.courseTitle || cert.courseName,
-        date: cert.completionDate || '',
-        certificateId,
+      const templateError = e.message || String(e);
+      console.error(`[certificates] Google Slides/Drive download failed for ${certificateId}:`, templateError);
+      await snap.docs[0].ref.set({ lastTemplateError: templateError, lastTemplateErrorAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+      return res.status(502).json({
+        success: false,
+        error: 'Certificate PDF could not be generated from the official Google Slides template. Please contact KaizenQ support.',
+        templateError,
+        credentialSource: credentialSource(),
+        certificateSource: 'google-slides-failed',
       });
     }
+    if (!pdfBytes) {
+      return res.status(502).json({ success: false, error: 'Certificate PDF is not available yet.', credentialSource: credentialSource() });
+    }
+    const preview = String((req.query && req.query.preview) || '') === '1';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="KaizenQ-Certificate-${certificateId}.pdf"`);
+    res.setHeader('X-Certificate-Source', 'google-slides');
+    res.setHeader('Content-Disposition', `${preview ? 'inline' : 'attachment'}; filename="KaizenQ-Certificate-${certificateId}.pdf"`);
     return res.status(200).send(Buffer.from(pdfBytes));
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, error: err.message || 'Download failed' });
