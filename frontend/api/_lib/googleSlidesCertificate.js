@@ -181,11 +181,14 @@ function placeholderStyle(el, placeholder, theme, underlyingFill) {
   const run = runs.find((t) => (t.textRun.content || '').includes(placeholder)) || runs[0];
   const style = (run && run.textRun.style) || {};
   let alignment = null;
+  let currentAlignment = null;
   for (const t of (el.shape && el.shape.text && el.shape.text.textElements) || []) {
     if (t.paragraphMarker && t.paragraphMarker.style && t.paragraphMarker.style.alignment) {
-      alignment = t.paragraphMarker.style.alignment;
+      currentAlignment = t.paragraphMarker.style.alignment;
     }
+    if (t.textRun && (t.textRun.content || '').includes(placeholder)) alignment = currentAlignment;
   }
+  if (!alignment) alignment = currentAlignment;
   const ownFill = shapeFill(el, theme);
   return {
     fontSizePt: style.fontSize && style.fontSize.magnitude ? style.fontSize.magnitude : null,
@@ -198,7 +201,7 @@ function placeholderStyle(el, placeholder, theme, underlyingFill) {
     // Manoj's course bar is light blue even if it is part of a background
     // image with no detectable shape fill, so never white-cover that one.
     cover: ownFill || underlyingFill
-      || (placeholder === '{{Course_Name}}' ? rgb(0.86, 0.93, 1) : rgb(1, 1, 1)),
+      || (placeholder === '{{Course_Name}}' ? rgb(0.84, 0.91, 0.99) : rgb(1, 1, 1)),
     alignment,
     contentAlignment: (el.shape && el.shape.shapeProperties && el.shape.shapeProperties.contentAlignment) || null,
   };
@@ -275,13 +278,23 @@ function findPlaceholders(presentation) {
       .sort((p, q) => (p.bounds.width * p.bounds.height) - (q.bounds.width * q.bounds.height))[0];
     const trimmed = entry.text.trim();
     const at = trimmed.indexOf(ph);
+    // Manoj's template (screenshot 26 Dec) puts a label and the placeholder
+    // on separate lines of one small box ("DATE OF COMPLETION\n{{Date}}",
+    // "CERTIFICATE ID\n{{Cert_ID}}"). Record which line the placeholder is
+    // on so only that line's slice is covered/drawn — covering the whole
+    // box cut the label down to "DA".
+    const lines = trimmed.split('\n').map((l) => l.trim());
+    const lineIndex = Math.max(0, lines.findIndex((l) => l.includes(ph)));
+    const line = lines[lineIndex] || ph;
+    const lineAt = line.indexOf(ph);
     found[ph] = {
       ...bounds,
-      // Shared box (e.g. "DATE OF COMPLETION {{Date}}"): keep the literal
-      // neighbours so drawValue can measure the placeholder's real span
-      // instead of guessing by character count.
       prefix: at > 0 ? trimmed.slice(0, at) : '',
       suffix: trimmed.slice(at + ph.length),
+      lineIndex,
+      lineCount: Math.max(1, lines.length),
+      linePrefix: lineAt > 0 ? line.slice(0, lineAt) : '',
+      lineSuffix: line.slice(lineAt + ph.length),
       placeholder: ph,
       ...placeholderStyle(entry.el, ph, theme, underlying && underlying.fill),
     };
@@ -309,92 +322,86 @@ function wrapText(font, text, size, maxWidth) {
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /**
- * Cover one placeholder and draw its value fitted inside the box.
- * The cover spans the FULL placeholder element bounds plus padding —
- * placeholder glyphs (braces/descenders, a wider template font than
- * Helvetica) spill past a tight box and left "{{ }}" remnants under the
- * name. Text is centred in the element box for certificate fields.
+ * Cover ONLY the placeholder glyph area and draw the value centred
+ * horizontally + vertically in the placeholder box (round 2, Manoj
+ * screenshots 26 Dec):
+ *  - Name box is wide/right-shifted and the course placeholder sits
+ *    left-aligned inside the light-blue bar (part of the background
+ *    image): covering the full box painted a visible rectangle over the
+ *    bar and centring in the shifted box pushed the name right. So the
+ *    glyph cover is just the placeholder text span, and name/course
+ *    values are centred on the page (certificate centre), vertically in
+ *    their box.
+ *  - Date / Cert_ID boxes hold a label line + value line: only the value
+ *    line's slice is covered (white) and drawn in; the label is untouched.
  */
-function drawValue(page, fonts, box, value, scale, { forceCenter = false } = {}) {
+function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}) {
   const x = box.x * scale.sx;
   const w = box.width * scale.sx;
   const h = box.height * scale.sy;
   const yTop = page.getHeight() - box.y * scale.sy;
   const y = yTop - h;
   const font = box.bold ? fonts.bold : fonts.regular;
-  // Slides fontSize is in pt; the exported PDF page may scale the slide.
-  let size = box.fontSizePt ? box.fontSizePt * scale.sy * 12700 : h * 0.55; // 12700 EMU = 1pt
-  size = clamp(size, 7, Math.max(9, h * 1.25));
-
-  // Region the value occupies: the whole element, or — when the placeholder
-  // shares its box with literal text — its measured span, so neighbouring
-  // labels ("DATE OF COMPLETION") are neither covered nor overlapped.
-  let rx = x, rw = w;
-  if (box.prefix || box.suffix) {
-    const full = `${box.prefix}${box.placeholder}${box.suffix}`;
-    const totalW = font.widthOfTextAtSize(full, size);
-    const phW = font.widthOfTextAtSize(box.placeholder, size);
-    if (totalW > 0 && totalW <= w * 1.6) {
-      const startX = box.alignment === 'END' ? x + w - totalW
-        : box.alignment === 'START' ? x : x + (w - totalW) / 2;
-      rx = startX + font.widthOfTextAtSize(box.prefix, size);
-      // Value may be wider than the placeholder text: use the room left in
-      // the element after the prefix (before any suffix), not just phW.
-      const roomRight = box.suffix
-        ? font.widthOfTextAtSize(box.suffix, size) : 0;
-      rw = Math.max(phW * 1.15, (x + w - roomRight) - rx);
-    }
-  }
-
-  // Shared box: cover only the placeholder/value width, not the whole
-  // remaining room, so art/text beside the span is not painted over.
-  let coverW = rw;
-  if (box.prefix || box.suffix) {
-    const phW = font.widthOfTextAtSize(box.placeholder, size);
-    const valueW = font.widthOfTextAtSize(String(value ?? '').trim(), size);
-    coverW = Math.min(rw, Math.max(phW * 1.25 + 8, valueW + 12));
-  }
-  const isCourse = box.placeholder === '{{Course_Name}}';
-  const padX = clamp(h * 0.25, 5, isCourse ? 10 : 18);
-  // Don't paint over literal neighbours sharing the box.
-  const padLeft = box.prefix ? 2 : padX;
-  const padRight = box.suffix ? 2 : padX;
-  // Glyphs spill further below the box (descenders/baseline) than above;
-  // keep the course cover inside its bar vertically.
-  const padTop = isCourse ? 2 : clamp(h * 0.12, 2, 6);
-  const padBottom = isCourse ? 2 : clamp(h * 0.34, 5, 14);
-  page.drawRectangle({
-    x: rx - padLeft, y: y - padBottom,
-    width: coverW + padLeft + padRight, height: h + padTop + padBottom,
-    color: box.cover,
-  });
+  const ptScale = scale.sy * 12700; // 12700 EMU = 1pt; PDF page may scale slide
+  const lineCount = box.lineCount || 1;
+  const lineIndex = box.lineIndex || 0;
+  // Region = placeholder's own line slice of the box.
+  const rh = h / lineCount;
+  const ry = y + h - rh * (lineIndex + 1); // PDF origin bottom; line 0 is top
+  let size = box.fontSizePt ? box.fontSizePt * ptScale : rh * 0.55;
+  size = clamp(size, 7, Math.max(9, rh * 1.05));
 
   const text = String(value ?? '').trim();
+  const inset = 7.2 * ptScale; // Slides default text inset 0.1in
+  const phW = font.widthOfTextAtSize(box.placeholder, size);
+  // Where the placeholder glyphs actually sit inside their line.
+  let glyphX;
+  if (box.linePrefix) {
+    const lineW = font.widthOfTextAtSize(`${box.linePrefix}${box.placeholder}${box.lineSuffix || ''}`, size);
+    const startX = box.alignment === 'END' ? x + w - inset - lineW
+      : box.alignment === 'START' ? x + inset : x + (w - lineW) / 2;
+    glyphX = startX + font.widthOfTextAtSize(box.linePrefix, size);
+  } else if (box.alignment === 'END') glyphX = x + w - inset - phW;
+  else if (box.alignment === 'CENTER') glyphX = x + (w - phW) / 2;
+  else glyphX = x + inset;
+
+  const isCourse = box.placeholder === '{{Course_Name}}';
+  if (lineCount > 1) {
+    // White cover of the value line only — never the label line above it.
+    page.drawRectangle({ x: x + 1, y: ry + 0.5, width: w - 2, height: rh - 1, color: box.cover });
+  } else {
+    // Cover just the glyph span (template font is wider than Helvetica,
+    // hence 1.25x), full line height for name/date on white, glyph height
+    // only for the course so the bar image is barely touched.
+    const coverW = Math.min(w, phW * 1.25 + 8);
+    const coverH = isCourse ? Math.min(rh, size * 1.25) : rh;
+    const coverY = isCourse ? ry + (rh - coverH) / 2 : ry;
+    page.drawRectangle({
+      x: clamp(glyphX - 4, x, x + w - coverW), y: coverY,
+      width: coverW, height: coverH, color: box.cover,
+    });
+  }
   if (!text) return;
-  const maxW = Math.max(10, rw - 8);
+
+  const centerX = centerOnPage ? page.getWidth() / 2 : x + w / 2;
+  const maxW = centerOnPage
+    ? Math.min(page.getWidth() * 0.66, Math.max(w, page.getWidth() * 0.5))
+    : Math.max(10, w - 8);
   let lines = wrapText(font, text, size, maxW);
-  // Shrink until it fits the region width and (max 2 lines) region height.
-  while (size > 7 && (lines.length > 2 || lines.some((l) => font.widthOfTextAtSize(l, size) > maxW) || lines.length * size * 1.15 > h + size * 0.6)) {
+  while (size > 7 && (lines.length > 2
+    || lines.some((l) => font.widthOfTextAtSize(l, size) > maxW)
+    || lines.length * size * 1.15 > rh + size * 0.5)) {
     size -= 1;
     lines = wrapText(font, text, size, maxW);
   }
   if (lines.length > 2) lines = [lines[0], lines.slice(1).join(' ')];
   const lineH = size * 1.15;
-  const cap = size * 0.72; // Helvetica cap height; glyphs sit ABOVE baseline
-  let firstBaseline;
-  if (box.contentAlignment === 'TOP') firstBaseline = yTop - cap;
-  else if (box.contentAlignment === 'BOTTOM') firstBaseline = y + size * 0.21 + (lines.length - 1) * lineH;
-  else firstBaseline = y + h / 2 + ((lines.length - 1) * lineH) / 2 - cap / 2;
-  let cursorY = firstBaseline;
+  const cap = size * 0.72;
+  // Vertically centred in the placeholder line slice.
+  let cursorY = ry + rh / 2 - cap / 2 + ((lines.length - 1) * lineH) / 2;
   for (const line of lines) {
     const tw = font.widthOfTextAtSize(line, size);
-    // Centred in the element box; a shared-box span keeps its alignment so
-    // e.g. the date sits right after its "DATE OF COMPLETION" label.
-    const center = forceCenter && !box.prefix && !box.suffix;
-    let tx = rx + (rw - tw) / 2;
-    if (!center && box.alignment === 'START') tx = rx + 6;
-    if (!center && box.alignment === 'END') tx = rx + rw - tw - 4;
-    page.drawText(line, { x: tx, y: cursorY, size, font, color: box.color });
+    page.drawText(line, { x: centerX - tw / 2, y: cursorY, size, font, color: box.color });
     cursorY -= lineH;
   }
 }
@@ -410,26 +417,28 @@ async function overlayCertificate(pdfBytes, presentation, boxes, values, certifi
     regular: await pdf.embedFont(StandardFonts.Helvetica),
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
-  drawValue(page, fonts, boxes['{{Full_Name}}'], values.studentName, scale, { forceCenter: true });
-  drawValue(page, fonts, boxes['{{Course_Name}}'], values.courseTitle, scale, { forceCenter: true });
-  drawValue(page, fonts, boxes['{{Date}}'], values.date, scale, { forceCenter: true });
-  drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale, { forceCenter: true });
+  drawValue(page, fonts, boxes['{{Full_Name}}'], values.studentName, scale, { centerOnPage: true });
+  drawValue(page, fonts, boxes['{{Course_Name}}'], values.courseTitle, scale, { centerOnPage: true });
+  drawValue(page, fonts, boxes['{{Date}}'], values.date, scale);
+  drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale);
 
-  // QR fitted INSIDE the {{QR_Code}} box (the old code enlarged it up to
-  // 88pt / 2.4x the box height, overlapping the MSME logo and VERIFY text).
+  // {{QR_Code}} box in Manoj's template is wide but short, so fitting
+  // inside it made a tiny unscannable QR. Anchor the square at the box
+  // bottom and extend UPWARD into the empty space below the MSME logo,
+  // capped so it cannot reach the logos/text above.
   const qrBox = boxes['{{QR_Code}}'];
   const bx = qrBox.x * scale.sx, bw = qrBox.width * scale.sx;
   const bh = qrBox.height * scale.sy;
   const by = page.getHeight() - qrBox.y * scale.sy - bh;
-  page.drawRectangle({ x: bx - 3, y: by - 3, width: bw + 6, height: bh + 6, color: qrBox.cover });
+  // Cover only the placeholder glyphs (white background there).
+  page.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(1, 1, 1) });
   const qrPng = await QRCode.toBuffer(verifyUrl(certificateId), {
     type: 'png', width: 480, margin: 1, color: { dark: '#0a1a3f', light: '#ffffff' },
   });
-  const size = Math.min(bw, bh);
-  const x = bx + (bw - size) / 2, y = by + (bh - size) / 2;
-  // White quiet zone inside the box, QR inset within it.
+  const size = Math.min(bw, bh + page.getHeight() * 0.065, 76);
+  const x = bx + (bw - size) / 2, y = by; // bottom-anchored, grows upward
   page.drawRectangle({ x, y, width: size, height: size, color: rgb(1, 1, 1) });
-  const inset = size * 0.05;
+  const inset = size * 0.04;
   const image = await pdf.embedPng(qrPng);
   page.drawImage(image, { x: x + inset, y: y + inset, width: size - inset * 2, height: size - inset * 2 });
   return pdf.save();
