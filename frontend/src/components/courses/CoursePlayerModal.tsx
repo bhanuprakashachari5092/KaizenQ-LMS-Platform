@@ -633,7 +633,7 @@ export const CoursePlayerModal: React.FC<CoursePlayerModalProps> = ({
       setCurrentLessonIdx(initialPath.lessonIdx);
       setCurrentSubtopicIdx(initialPath.subtopicIdx);
     }
-    const local = courseService.getCourseCheckpoint(course.id, uid);
+    const local = courseService.getCourseCheckpoint((course as any).slug || course.id, uid);
     applyCheckpoint(local, !initialPath);
     if (local && !initialPath) {
       toast.info(`📍 Resumed track from Module ${(local.lastModuleIdx || 0) + 1}, Lesson ${(local.lastLessonIdx || 0) + 1}`);
@@ -642,7 +642,7 @@ export const CoursePlayerModal: React.FC<CoursePlayerModalProps> = ({
     }
     // Auto-save stays off until hydration finishes, otherwise the initial
     // empty state would overwrite the saved 50% checkpoint on mount.
-    courseService.hydrateCourseCheckpointFromFirestore(course.id, uid)
+    courseService.hydrateCourseCheckpointFromFirestore((course as any).slug || course.id, uid)
       .then((remote) => {
         if (cancelled) return;
         if (remote && remote.progressPercent > (local?.progressPercent || 0)) {
@@ -1169,7 +1169,7 @@ export const CoursePlayerModal: React.FC<CoursePlayerModalProps> = ({
     // the mount-time empty state would erase real progress (e.g. 50% -> 0%).
     if (!isCheckpointLoaded) return;
     if (course.id && currentLesson && currentSubtopic) {
-      courseService.saveCourseCheckpoint(course.id, {
+      courseService.saveCourseCheckpoint((course as any).slug || course.id, {
         courseId: course.id,
         progressPercent,
         lastModuleIdx: activeModuleIdx,
@@ -1200,7 +1200,7 @@ export const CoursePlayerModal: React.FC<CoursePlayerModalProps> = ({
     const allModuleIdxs = syllabus.map((_, idx) => idx);
     setCompletedModules(allModuleIdxs);
 
-    courseService.saveCourseCheckpoint(course.id, {
+    courseService.saveCourseCheckpoint((course as any).slug || course.id, {
       courseId: course.id,
       progressPercent: 100,
       lastModuleIdx: syllabus.length - 1,
@@ -1213,7 +1213,7 @@ export const CoursePlayerModal: React.FC<CoursePlayerModalProps> = ({
       lastUpdated: new Date().toISOString(),
     }, user?.uid || 'default_student');
 
-    localStorage.setItem(`shaivika_completed_${course.id}`, JSON.stringify(allIds));
+    localStorage.setItem(`shaivika_completed_${user?.uid || 'default_student'}_${(course as any).slug || course.id}`, JSON.stringify(allIds));
 
     const newXP = courseService.addXPPoints(100);
     setUserXP(newXP);

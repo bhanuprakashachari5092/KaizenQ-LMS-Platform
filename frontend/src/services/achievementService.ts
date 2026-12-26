@@ -611,17 +611,14 @@ export class AchievementService {
         return JSON.parse(data);
       } catch (e) {}
     }
-    return {
-      dailyStreak: 1, // Real initial active day streak
-      weeklyStreak: 1,
-      longestStreak: 1,
-      lastActiveDate: new Date().toISOString().split('T')[0] // today
-    };
+    return { dailyStreak: 0, weeklyStreak: 0, longestStreak: 0, lastActiveDate: '' };
   }
 
   checkAndUpdateStreak(userId = 'default_student'): StreakState {
     const state = this.getStreaks(userId);
-    const todayStr = new Date().toISOString().split('T')[0];
+    // Local calendar date (UTC date broke streaks for IST evenings).
+    const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const todayStr = localDate(new Date());
 
     if (state.lastActiveDate === todayStr) {
       return state; // Already active today
@@ -629,7 +626,7 @@ export class AchievementService {
 
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
+    const yesterdayStr = localDate(yesterday);
 
     if (state.lastActiveDate === yesterdayStr) {
       state.dailyStreak += 1;
