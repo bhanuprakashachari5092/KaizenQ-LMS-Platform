@@ -9,9 +9,9 @@
  *      enough) to read placeholder geometry/style for {{Full_Name}},
  *      {{Course_Name}}, {{Date}}, {{QR_Code}}, {{Cert_ID}}.
  *   2. Drive files.export the template itself to PDF (Viewer access).
- *   3. pdf-lib overlay: cover each placeholder box with its shape fill
- *      (white fallback) and draw the filled value centred/fitted; draw a
- *      real QR (verify URL) at the {{QR_Code}} box.
+ *   3. pdf-lib overlay: cover each placeholder's full element bounds (+padding) with its
+ *      own/underlying shape fill and draw the value centred/fitted; draw
+ *      a real QR (verify URL) fitted inside the {{QR_Code}} box.
  *   4. Return PDF bytes for preview/download/email. Saving to the Drive
  *      folder is OPTIONAL and non-blocking: attempted only when
  *      GOOGLE_CERTIFICATE_DRIVE_UPLOAD=true (needs a Shared Drive or OAuth
@@ -144,69 +144,148 @@ function elementText(el) {
     .join('');
 }
 
-function placeholderStyle(el, placeholder) {
+function themeColors(presentation) {
+  const colors = {};
+  const collect = (page) => {
+    for (const c of (page && page.pageProperties && page.pageProperties.colorScheme && page.pageProperties.colorScheme.colors) || []) {
+      if (c.type && c.color) colors[c.type] = c.color;
+    }
+  };
+  (presentation.masters || []).forEach(collect);
+  (presentation.layouts || []).forEach(collect);
+  (presentation.slides || []).forEach(collect);
+  return colors;
+}
+
+function rgbFromOpaque(opaque, theme) {
+  if (!opaque) return null;
+  const c = opaque.rgbColor || (opaque.themeColor && theme[opaque.themeColor]);
+  return c ? rgb(c.red || 0, c.green || 0, c.blue || 0) : null;
+}
+
+/** Solid or gradient shape fill as an rgb() colour, or null if transparent. */
+function shapeFill(el, theme) {
+  const fill = el.shape && el.shape.shapeProperties && el.shape.shapeProperties.shapeBackgroundFill;
+  if (!fill || fill.propertyState === 'NOT_RENDERED') return null;
+  if (fill.solidFill) return rgbFromOpaque(fill.solidFill.color, theme);
+  const stops = (fill.gradientFill && fill.gradientFill.stops) || [];
+  const cols = stops.map((st) => rgbFromOpaque(st.color, theme)).filter(Boolean);
+  if (!cols.length) return null;
+  const avg = (k) => cols.reduce((sum, c) => sum + c[k], 0) / cols.length;
+  return rgb(avg('red'), avg('green'), avg('blue'));
+}
+
+function placeholderStyle(el, placeholder, theme, underlyingFill) {
   const runs = ((el.shape && el.shape.text && el.shape.text.textElements) || [])
     .filter((t) => t.textRun);
   const run = runs.find((t) => (t.textRun.content || '').includes(placeholder)) || runs[0];
   const style = (run && run.textRun.style) || {};
-  const fg = style.foregroundColor && style.foregroundColor.opaqueColor && style.foregroundColor.opaqueColor.rgbColor;
-  const fill = el.shape && el.shape.shapeProperties && el.shape.shapeProperties.shapeBackgroundFill;
-  const bg = fill && fill.solidFill && fill.solidFill.color && fill.solidFill.color.rgbColor;
   let alignment = null;
   for (const t of (el.shape && el.shape.text && el.shape.text.textElements) || []) {
     if (t.paragraphMarker && t.paragraphMarker.style && t.paragraphMarker.style.alignment) {
       alignment = t.paragraphMarker.style.alignment;
     }
   }
+  const ownFill = shapeFill(el, theme);
   return {
     fontSizePt: style.fontSize && style.fontSize.magnitude ? style.fontSize.magnitude : null,
     bold: !!style.bold,
-    color: fg ? rgb(fg.red || 0, fg.green || 0, fg.blue || 0) : rgb(0.04, 0.16, 0.42),
-    // Cover with the shape's own fill (e.g. the light-blue course bar);
-    // transparent/absent fill on Manoj's template sits on white.
-    cover: bg ? rgb(bg.red || 0, bg.green || 0, bg.blue || 0) : rgb(1, 1, 1),
+    color: rgbFromOpaque(style.foregroundColor && style.foregroundColor.opaqueColor, theme)
+      || rgb(0.04, 0.16, 0.42),
+    // Cover with the shape's own fill, else the filled shape underneath it
+    // (e.g. the light-blue course bar, which is a separate element behind a
+    // transparent text box — white-covering it broke the bar, Manoj 26 Dec).
+    // Manoj's course bar is light blue even if it is part of a background
+    // image with no detectable shape fill, so never white-cover that one.
+    cover: ownFill || underlyingFill
+      || (placeholder === '{{Course_Name}}' ? rgb(0.86, 0.93, 1) : rgb(1, 1, 1)),
     alignment,
+    contentAlignment: (el.shape && el.shape.shapeProperties && el.shape.shapeProperties.contentAlignment) || null,
   };
+}
+
+// Slides transforms are affine matrices [scaleX shearX translateX;
+// shearY scaleY translateY]. Imported (Canva/PPT) templates nest
+// placeholders in scaled/sheared groups; ignoring shear or composing the
+// group transform wrongly offset every cover box (name remnants, date over
+// its label, QR over the MSME logo — Manoj screenshot 26 Dec).
+const IDENTITY = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+function elementMatrix(el) {
+  const t = el.transform || {};
+  return {
+    a: t.scaleX ?? 1, b: t.shearY || 0,
+    c: t.shearX || 0, d: t.scaleY ?? 1,
+    e: t.translateX || 0, f: t.translateY || 0,
+  };
+}
+function compose(parent, child) {
+  return {
+    a: parent.a * child.a + parent.c * child.b,
+    b: parent.b * child.a + parent.d * child.b,
+    c: parent.a * child.c + parent.c * child.d,
+    d: parent.b * child.c + parent.d * child.d,
+    e: parent.a * child.e + parent.c * child.f + parent.e,
+    f: parent.b * child.e + parent.d * child.f + parent.f,
+  };
+}
+function elementBounds(el, matrix) {
+  const w = el.size?.width?.magnitude || 0;
+  const h = el.size?.height?.magnitude || 0;
+  const pts = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => ({
+    x: matrix.a * x + matrix.c * y + matrix.e,
+    y: matrix.b * x + matrix.d * y + matrix.f,
+  }));
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
 /** Locate every placeholder box (EMU) + style on the first slide. */
 function findPlaceholders(presentation) {
   const slide = (presentation.slides || [])[0];
   if (!slide) throw new Error('Slides template has no slides');
-  const found = {};
+  const theme = themeColors(presentation);
+  const entries = [];
   const walk = (elements, parent) => {
     for (const el of elements || []) {
-      const t = el.transform || {};
-      const box = {
-        x: parent.x + (t.translateX || 0) * parent.scaleX,
-        y: parent.y + (t.translateY || 0) * parent.scaleY,
-        scaleX: parent.scaleX * (t.scaleX || 1),
-        scaleY: parent.scaleY * (t.scaleY || 1),
-      };
-      if (el.elementGroup) walk(el.elementGroup.children, box);
+      const matrix = compose(parent, elementMatrix(el));
+      if (el.elementGroup) walk(el.elementGroup.children, matrix);
       if (!el.size) continue;
-      const text = elementText(el);
-      for (const ph of PLACEHOLDERS) {
-        if (found[ph] || !text.includes(ph)) continue;
-        const width = (el.size.width?.magnitude || 0) * box.scaleX;
-        const height = (el.size.height?.magnitude || 0) * box.scaleY;
-        // If the placeholder shares its box with other text, cover/draw
-        // only its proportional span so neighbouring text survives.
-        const trimmed = text.trim();
-        let spanX = box.x, spanW = width;
-        if (trimmed !== ph && trimmed.length > ph.length) {
-          const start = trimmed.indexOf(ph);
-          spanX = box.x + width * (start / trimmed.length);
-          spanW = width * (ph.length / trimmed.length);
-        }
-        found[ph] = {
-          x: spanX, y: box.y, width: spanW, height,
-          fullWidth: width, ...placeholderStyle(el, ph),
-        };
-      }
+      entries.push({
+        el, bounds: elementBounds(el, matrix),
+        text: elementText(el), fill: shapeFill(el, theme),
+        order: entries.length,
+      });
     }
   };
-  walk(slide.pageElements, { x: 0, y: 0, scaleX: 1, scaleY: 1 });
+  walk(slide.pageElements, IDENTITY);
+
+  const found = {};
+  for (const ph of PLACEHOLDERS) {
+    const entry = entries.find((e) => e.text.includes(ph));
+    if (!entry) continue;
+    const { bounds } = entry;
+    const cx = bounds.x + bounds.width / 2, cy = bounds.y + bounds.height / 2;
+    // Smallest filled shape drawn before the placeholder that contains its
+    // centre is the surface it sits on (course bar, cert-id box, ...).
+    const underlying = entries
+      .filter((e) => e.order < entry.order && e.fill
+        && cx >= e.bounds.x && cx <= e.bounds.x + e.bounds.width
+        && cy >= e.bounds.y && cy <= e.bounds.y + e.bounds.height)
+      .sort((p, q) => (p.bounds.width * p.bounds.height) - (q.bounds.width * q.bounds.height))[0];
+    const trimmed = entry.text.trim();
+    const at = trimmed.indexOf(ph);
+    found[ph] = {
+      ...bounds,
+      // Shared box (e.g. "DATE OF COMPLETION {{Date}}"): keep the literal
+      // neighbours so drawValue can measure the placeholder's real span
+      // instead of guessing by character count.
+      prefix: at > 0 ? trimmed.slice(0, at) : '',
+      suffix: trimmed.slice(at + ph.length),
+      placeholder: ph,
+      ...placeholderStyle(entry.el, ph, theme, underlying && underlying.fill),
+    };
+  }
   const missing = PLACEHOLDERS.filter((ph) => !found[ph]);
   if (missing.length) {
     throw new Error(`Template placeholder(s) not found on the first slide: ${missing.join(', ')}`);
@@ -227,36 +306,94 @@ function wrapText(font, text, size, maxWidth) {
   return lines.length ? lines : [''];
 }
 
-/** Cover one placeholder and draw its value fitted inside the box. */
-function drawValue(page, fonts, box, value, scale) {
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * Cover one placeholder and draw its value fitted inside the box.
+ * The cover spans the FULL placeholder element bounds plus padding —
+ * placeholder glyphs (braces/descenders, a wider template font than
+ * Helvetica) spill past a tight box and left "{{ }}" remnants under the
+ * name. Text is centred in the element box for certificate fields.
+ */
+function drawValue(page, fonts, box, value, scale, { forceCenter = false } = {}) {
   const x = box.x * scale.sx;
   const w = box.width * scale.sx;
   const h = box.height * scale.sy;
   const yTop = page.getHeight() - box.y * scale.sy;
   const y = yTop - h;
-  page.drawRectangle({ x: x - 2, y: y - 2, width: w + 4, height: h + 4, color: box.cover });
-
-  const text = String(value ?? '').trim();
-  if (!text) return;
   const font = box.bold ? fonts.bold : fonts.regular;
   // Slides fontSize is in pt; the exported PDF page may scale the slide.
   let size = box.fontSizePt ? box.fontSizePt * scale.sy * 12700 : h * 0.55; // 12700 EMU = 1pt
-  size = Math.max(7, Math.min(size, h * 0.95 || size));
-  const maxW = Math.max(10, w - 6);
+  size = clamp(size, 7, Math.max(9, h * 1.25));
+
+  // Region the value occupies: the whole element, or — when the placeholder
+  // shares its box with literal text — its measured span, so neighbouring
+  // labels ("DATE OF COMPLETION") are neither covered nor overlapped.
+  let rx = x, rw = w;
+  if (box.prefix || box.suffix) {
+    const full = `${box.prefix}${box.placeholder}${box.suffix}`;
+    const totalW = font.widthOfTextAtSize(full, size);
+    const phW = font.widthOfTextAtSize(box.placeholder, size);
+    if (totalW > 0 && totalW <= w * 1.6) {
+      const startX = box.alignment === 'END' ? x + w - totalW
+        : box.alignment === 'START' ? x : x + (w - totalW) / 2;
+      rx = startX + font.widthOfTextAtSize(box.prefix, size);
+      // Value may be wider than the placeholder text: use the room left in
+      // the element after the prefix (before any suffix), not just phW.
+      const roomRight = box.suffix
+        ? font.widthOfTextAtSize(box.suffix, size) : 0;
+      rw = Math.max(phW * 1.15, (x + w - roomRight) - rx);
+    }
+  }
+
+  // Shared box: cover only the placeholder/value width, not the whole
+  // remaining room, so art/text beside the span is not painted over.
+  let coverW = rw;
+  if (box.prefix || box.suffix) {
+    const phW = font.widthOfTextAtSize(box.placeholder, size);
+    const valueW = font.widthOfTextAtSize(String(value ?? '').trim(), size);
+    coverW = Math.min(rw, Math.max(phW * 1.25 + 8, valueW + 12));
+  }
+  const isCourse = box.placeholder === '{{Course_Name}}';
+  const padX = clamp(h * 0.25, 5, isCourse ? 10 : 18);
+  // Don't paint over literal neighbours sharing the box.
+  const padLeft = box.prefix ? 2 : padX;
+  const padRight = box.suffix ? 2 : padX;
+  // Glyphs spill further below the box (descenders/baseline) than above;
+  // keep the course cover inside its bar vertically.
+  const padTop = isCourse ? 2 : clamp(h * 0.12, 2, 6);
+  const padBottom = isCourse ? 2 : clamp(h * 0.34, 5, 14);
+  page.drawRectangle({
+    x: rx - padLeft, y: y - padBottom,
+    width: coverW + padLeft + padRight, height: h + padTop + padBottom,
+    color: box.cover,
+  });
+
+  const text = String(value ?? '').trim();
+  if (!text) return;
+  const maxW = Math.max(10, rw - 8);
   let lines = wrapText(font, text, size, maxW);
-  // Shrink until it fits the box width and (max 2 lines) box height.
+  // Shrink until it fits the region width and (max 2 lines) region height.
   while (size > 7 && (lines.length > 2 || lines.some((l) => font.widthOfTextAtSize(l, size) > maxW) || lines.length * size * 1.15 > h + size * 0.6)) {
     size -= 1;
     lines = wrapText(font, text, size, maxW);
   }
   if (lines.length > 2) lines = [lines[0], lines.slice(1).join(' ')];
   const lineH = size * 1.15;
-  let cursorY = y + h / 2 + (lines.length * lineH) / 2 - size * 0.85;
+  const cap = size * 0.72; // Helvetica cap height; glyphs sit ABOVE baseline
+  let firstBaseline;
+  if (box.contentAlignment === 'TOP') firstBaseline = yTop - cap;
+  else if (box.contentAlignment === 'BOTTOM') firstBaseline = y + size * 0.21 + (lines.length - 1) * lineH;
+  else firstBaseline = y + h / 2 + ((lines.length - 1) * lineH) / 2 - cap / 2;
+  let cursorY = firstBaseline;
   for (const line of lines) {
     const tw = font.widthOfTextAtSize(line, size);
-    let tx = x + (w - tw) / 2; // centred (certificate default)
-    if (box.alignment === 'START') tx = x + 3;
-    if (box.alignment === 'END') tx = x + w - tw - 3;
+    // Centred in the element box; a shared-box span keeps its alignment so
+    // e.g. the date sits right after its "DATE OF COMPLETION" label.
+    const center = forceCenter && !box.prefix && !box.suffix;
+    let tx = rx + (rw - tw) / 2;
+    if (!center && box.alignment === 'START') tx = rx + 6;
+    if (!center && box.alignment === 'END') tx = rx + rw - tw - 4;
     page.drawText(line, { x: tx, y: cursorY, size, font, color: box.color });
     cursorY -= lineH;
   }
@@ -273,28 +410,28 @@ async function overlayCertificate(pdfBytes, presentation, boxes, values, certifi
     regular: await pdf.embedFont(StandardFonts.Helvetica),
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
-  drawValue(page, fonts, boxes['{{Full_Name}}'], values.studentName, scale);
-  drawValue(page, fonts, boxes['{{Course_Name}}'], values.courseTitle, scale);
-  drawValue(page, fonts, boxes['{{Date}}'], values.date, scale);
-  drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale);
+  drawValue(page, fonts, boxes['{{Full_Name}}'], values.studentName, scale, { forceCenter: true });
+  drawValue(page, fonts, boxes['{{Course_Name}}'], values.courseTitle, scale, { forceCenter: true });
+  drawValue(page, fonts, boxes['{{Date}}'], values.date, scale, { forceCenter: true });
+  drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale, { forceCenter: true });
 
-  // QR at the {{QR_Code}} box: cover the placeholder text, draw a
-  // scannable QR centred on the box.
+  // QR fitted INSIDE the {{QR_Code}} box (the old code enlarged it up to
+  // 88pt / 2.4x the box height, overlapping the MSME logo and VERIFY text).
   const qrBox = boxes['{{QR_Code}}'];
   const bx = qrBox.x * scale.sx, bw = qrBox.width * scale.sx;
   const bh = qrBox.height * scale.sy;
   const by = page.getHeight() - qrBox.y * scale.sy - bh;
-  page.drawRectangle({ x: bx - 2, y: by - 2, width: bw + 4, height: bh + 4, color: qrBox.cover });
+  page.drawRectangle({ x: bx - 3, y: by - 3, width: bw + 6, height: bh + 6, color: qrBox.cover });
   const qrPng = await QRCode.toBuffer(verifyUrl(certificateId), {
     type: 'png', width: 480, margin: 1, color: { dark: '#0a1a3f', light: '#ffffff' },
   });
-  const size = Math.max(54, Math.min(88, bh * 2.4, bw * 1.6));
-  const cx = bx + bw / 2, cy = by + bh / 2;
-  const x = Math.min(Math.max(cx - size / 2, 8), page.getWidth() - size - 8);
-  const y = Math.min(Math.max(cy - size / 2, 8), page.getHeight() - size - 8);
-  page.drawRectangle({ x: x - 3, y: y - 3, width: size + 6, height: size + 6, color: rgb(1, 1, 1) });
+  const size = Math.min(bw, bh);
+  const x = bx + (bw - size) / 2, y = by + (bh - size) / 2;
+  // White quiet zone inside the box, QR inset within it.
+  page.drawRectangle({ x, y, width: size, height: size, color: rgb(1, 1, 1) });
+  const inset = size * 0.05;
   const image = await pdf.embedPng(qrPng);
-  page.drawImage(image, { x, y, width: size, height: size });
+  page.drawImage(image, { x: x + inset, y: y + inset, width: size - inset * 2, height: size - inset * 2 });
   return pdf.save();
 }
 
@@ -367,4 +504,4 @@ async function downloadDrivePdf(driveFileId) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-export { generateSlidesCertificate, downloadDrivePdf, credentialSource };
+export { generateSlidesCertificate, downloadDrivePdf, credentialSource, findPlaceholders, overlayCertificate };
