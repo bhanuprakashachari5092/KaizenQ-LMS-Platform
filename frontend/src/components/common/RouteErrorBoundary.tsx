@@ -42,9 +42,13 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
 
     if (isChunkFailure) {
       const storageKey = `kaizenq_chunk_reload_${location.pathname}`;
-      const lastAttempt = sessionStorage.getItem(storageKey);
-      if (!lastAttempt) {
-        sessionStorage.setItem(storageKey, 'true');
+      // Time-based guard, not one-time: several deploys can land while a
+      // tab stays open (enroll -> player after an update), and a permanent
+      // 'true' flag blocked recovery on the second stale-chunk hit, leaving
+      // the student on this notice. Allow one reload per 15s window.
+      const lastAttempt = Number(sessionStorage.getItem(storageKey) || '0');
+      if (Date.now() - lastAttempt > 15000) {
+        sessionStorage.setItem(storageKey, String(Date.now()));
         console.warn('[RouteErrorBoundary] Detected stale dynamic chunk cache, refreshing page...');
         window.location.reload();
       }
