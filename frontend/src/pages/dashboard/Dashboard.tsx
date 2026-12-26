@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useSearchParams, Link, Navigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -75,6 +75,19 @@ export const Dashboard: React.FC = () => {
   // Dynamic Courses State
   const [enrolledCourses, setEnrolledCourses] = useState<ICourse[]>([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
+  const enrolledRef = useRef<ICourse[]>([]);
+  const loadingRef = useRef(false);
+  // Stable setter: identical realtime payloads must not re-render (blink),
+  // and a transient empty fetch must never make Continue Learning vanish.
+  const applyEnrolledCourses = useCallback((next: ICourse[]) => {
+    const prev = enrolledRef.current;
+    if ((!next || next.length === 0) && prev.length > 0) return;
+    const sig = (list: ICourse[]) => list.map((c) =>
+      `${c.slug || c.id}|${c.title}|${clampProgressPercent((c as any).progress)}`).join(';;');
+    if (sig(prev) === sig(next)) return;
+    enrolledRef.current = next;
+    setEnrolledCourses(next);
+  }, []);
 
   // Instructor Student Roster State
   const [allStudents, setAllStudents] = useState<StudentUser[]>([]);
@@ -131,16 +144,21 @@ export const Dashboard: React.FC = () => {
   }, [activeUserId]);
 
   const loadDashboardData = useCallback(async () => {
-    setLoadingCourses(true);
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    // Skeleton only on first load; background refreshes keep the section
+    // mounted and visible (no blink / disappear).
+    if (enrolledRef.current.length === 0) setLoadingCourses(true);
     try {
       const enrolled = await courseService.getEnrolledCourses(activeUserId, user?.email || userProfile?.email);
-      setEnrolledCourses(enrolled);
+      applyEnrolledCourses(enrolled);
     } catch (err) {
       console.warn('Error loading dynamic dashboard courses:', err);
     } finally {
+      loadingRef.current = false;
       setLoadingCourses(false);
     }
-  }, [activeUserId, user?.email, userProfile?.email]);
+  }, [activeUserId, user?.email, userProfile?.email, applyEnrolledCourses]);
 
   useEffect(() => {
     loadDashboardData();
@@ -148,9 +166,9 @@ export const Dashboard: React.FC = () => {
     // refresh the dashboard without a manual reload.
     const unsub = courseService.subscribeEnrolledCourses(
       activeUserId, user?.email || userProfile?.email,
-      (enrolled) => setEnrolledCourses(enrolled));
+      (enrolled) => applyEnrolledCourses(enrolled));
     return unsub;
-  }, [loadDashboardData, activeUserId, user?.email, userProfile?.email]);
+  }, [loadDashboardData, activeUserId, user?.email, userProfile?.email, applyEnrolledCourses]);
 
   useEffect(() => {
     const handleCourseSync = () => {
@@ -1052,7 +1070,7 @@ export const Dashboard: React.FC = () => {
 
 
           {/* Active Courses or Clean Empty State + Catalog Preview */}
-          {loadingCourses ? (
+          {loadingCourses && enrolledCourses.length === 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="h-40 bg-slate-100 dark:bg-zinc-800 rounded-2xl animate-pulse border border-slate-200 dark:border-zinc-700" />
               <div className="h-40 bg-slate-100 dark:bg-zinc-800 rounded-2xl animate-pulse border border-slate-200 dark:border-zinc-700" />
@@ -1107,7 +1125,7 @@ export const Dashboard: React.FC = () => {
 
                   return (
                     <div
-                      key={course.id}
+                      key={String(course.slug || course.id)}
                       className="p-5 flex flex-col justify-between gap-4 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
                     >
                       <div className="space-y-2">
