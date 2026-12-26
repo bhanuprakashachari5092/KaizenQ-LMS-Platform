@@ -397,19 +397,51 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
     }
     return;
   } else if (isDate) {
-    // Round 5: date was small, left-ish and sitting ON its line. Cover
-    // the date area (white), redraw the line full width, and draw the
-    // date bigger, centred under the label, above the line (below).
-    size = clamp(size * 1.3, 10.5, 12);
-    const coverW = Math.max(w * 1.25, 124);
-    const coverH = size * 2.3;
-    const coverY = ry - size * 0.75;
+    // Round 6 (Manoj 19:29 screenshot): everything else good, but the
+    // round-5 cover reached up into "DATE OF COMPLETION" (label half
+    // covered) and the date sat left-of-centre on its line, because the
+    // placeholder box centre is left of the label/line centre. Redraw
+    // the WHOLE date block clean, like Cert_ID: cover the date area
+    // only (label + placeholder + old line; the calendar icon to the
+    // left and the divider to the right stay untouched), then redraw
+    // label, date and line all centred on one axis, date above the
+    // continuous line.
+    const blockCx = centerX + 6; // box centre -> label/line centre
+    const label = 'DATE OF COMPLETION';
+    const labelSize = 8.5;
+    const dateSize = clamp(size * 1.3, 10.5, 12);
+    // Narrow enough to clear the calendar icon on the left.
+    const coverW = clamp(Math.max(w * 1.2, 124), 124, 132);
+    // Top of the block: if label+placeholder share one box, the box top
+    // is the label top; if {{Date}} is its own box under the label, the
+    // label sits roughly one line above the box.
+    const blockTop = y + h + (lineCount > 1 ? 3 : rh * 1.45);
+    const blockBottom = ry - 10; // below the old line
     page.drawRectangle({
-      x: clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4),
-      y: coverY, width: coverW, height: coverH, color: rgb(1, 1, 1),
+      x: clamp(blockCx - coverW / 2, 4, page.getWidth() - coverW - 4),
+      y: blockBottom, width: coverW, height: blockTop - blockBottom,
+      color: rgb(1, 1, 1),
     });
-    box._dateLine = { width: coverW * 1.08, y: ry - size * 0.5 };
-    yBoost = size * 0.15;
+    const labelY = blockTop - 11;
+    const dateY = labelY - 17;
+    const lineY = dateY - 5;
+    page.drawText(label, {
+      x: blockCx - fonts.bold.widthOfTextAtSize(label, labelSize) / 2,
+      y: labelY, size: labelSize, font: fonts.bold, color: rgb(0.16, 0.2, 0.28),
+    });
+    if (text) {
+      page.drawText(text, {
+        x: blockCx - fonts.bold.widthOfTextAtSize(text, dateSize) / 2,
+        y: dateY, size: dateSize, font: fonts.bold, color: box.color,
+      });
+    }
+    const lineW = coverW * 0.92;
+    page.drawLine({
+      start: { x: blockCx - lineW / 2, y: lineY },
+      end: { x: blockCx + lineW / 2, y: lineY },
+      thickness: 1, color: rgb(0.35, 0.4, 0.48),
+    });
+    return;
   } else if (lineCount > 1) {
     // White cover of the value line only — never the label line above it.
     page.drawRectangle({ x: x + 1, y: ry + 0.5, width: w - 2, height: rh - 1, color: box.cover });
@@ -497,15 +529,6 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
       thickness: 1.2, color: rgb(0.1, 0.25, 0.55),
     });
   }
-  if (isDate && box._dateLine) {
-    // Continuous line under the centred date, full label width.
-    page.drawLine({
-      start: { x: centerX - box._dateLine.width / 2, y: box._dateLine.y },
-      end: { x: centerX + box._dateLine.width / 2, y: box._dateLine.y },
-      thickness: 1, color: rgb(0.35, 0.4, 0.48),
-    });
-  }
-
 }
 
 async function overlayCertificate(pdfBytes, presentation, boxes, values, certificateId) {
@@ -576,19 +599,57 @@ async function uploadPdfToDrive(pdfBytes, certificateId, folderId) {
  * Throws on template read/export failure so callers surface a clear error;
  * the optional Drive save never fails the certificate.
  */
+// In-memory template cache (per warm serverless instance): Manoj reported
+// certificate loading takes a few seconds — most of it is the Slides
+// presentations.get + Drive export round-trips, repeated on every claim/
+// preview. Cache geometry source + exported template PDF for 10 minutes
+// (template edits show up within the TTL) and dedupe concurrent loads.
+const TEMPLATE_CACHE_TTL_MS = 10 * 60 * 1000;
+let templateCache = null; // { templateId, expiresAt, presentation, exported }
+let templateLoad = null; // in-flight promise for the same templateId
+
+async function loadTemplate(templateId) {
+  if (templateCache && templateCache.templateId === templateId
+    && Date.now() < templateCache.expiresAt) {
+    return templateCache;
+  }
+  if (templateLoad && templateLoad.templateId === templateId) return templateLoad.promise;
+  const promise = (async () => {
+    // Presentation geometry and PDF export are independent: fetch in parallel.
+    const [presentation, exported] = await Promise.all([
+      googleJson(`https://slides.googleapis.com/v1/presentations/${encodeURIComponent(templateId)}`),
+      googleFetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(templateId)}/export?mimeType=application%2Fpdf`
+      ).then(async (res) => new Uint8Array(await res.arrayBuffer())),
+    ]);
+    templateCache = {
+      templateId, presentation, exported,
+      expiresAt: Date.now() + TEMPLATE_CACHE_TTL_MS,
+    };
+    return templateCache;
+  })();
+  templateLoad = { templateId, promise };
+  try {
+    return await promise;
+  } finally {
+    if (templateLoad && templateLoad.promise === promise) templateLoad = null;
+  }
+}
+
+// Generated-PDF cache: repeat claim/preview/download of the same
+// certificate returns the same bytes instead of re-running overlay+QR.
+const pdfCache = new Map(); // key -> { expiresAt, result }
+const PDF_CACHE_MAX = 20;
+
 async function generateSlidesCertificate({ studentName, courseTitle, date, certificateId }) {
   const templateId = process.env.GOOGLE_CERTIFICATE_TEMPLATE_ID || DEFAULT_TEMPLATE_ID;
   const folderId = process.env.GOOGLE_CERTIFICATE_FOLDER_ID || DEFAULT_FOLDER_ID;
+  const cacheKey = [templateId, certificateId, studentName, courseTitle, date].join('|');
+  const hit = pdfCache.get(cacheKey);
+  if (hit && Date.now() < hit.expiresAt) return hit.result;
 
-  const presentation = await googleJson(
-    `https://slides.googleapis.com/v1/presentations/${encodeURIComponent(templateId)}`
-  );
+  const { presentation, exported } = await loadTemplate(templateId);
   const boxes = findPlaceholders(presentation);
-
-  const exportRes = await googleFetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(templateId)}/export?mimeType=application%2Fpdf`
-  );
-  const exported = new Uint8Array(await exportRes.arrayBuffer());
   const pdfBytes = await overlayCertificate(
     exported, presentation, boxes, { studentName, courseTitle, date }, certificateId
   );
@@ -604,7 +665,13 @@ async function generateSlidesCertificate({ studentName, courseTitle, date, certi
       drive.driveError = e.message;
     }
   }
-  return { pdfBytes, credentialSource: credentialSource(), ...drive };
+  const result = { pdfBytes, credentialSource: credentialSource(), ...drive };
+  // Cache only when no Drive save is pending retry (upload disabled or ok).
+  if (!drive.driveError) {
+    if (pdfCache.size >= PDF_CACHE_MAX) pdfCache.delete(pdfCache.keys().next().value);
+    pdfCache.set(cacheKey, { expiresAt: Date.now() + TEMPLATE_CACHE_TTL_MS, result });
+  }
+  return result;
 }
 
 /** Download a previously saved certificate PDF from Drive. */
