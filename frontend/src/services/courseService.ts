@@ -2661,12 +2661,27 @@ class CourseService {
     if (!db || !userId || userId === 'default_student') return () => {};
     const email = String(userEmail || '').trim().toLowerCase();
     let timer: any = null; let stopped = false;
+    let lastSignature = ''; let inFlight = false; let queued = false;
     const refresh = () => {
       if (stopped) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        this.getEnrolledCourses(userId, email).then((c) => { if (!stopped) onChange(c); }).catch(() => {});
-      }, 250);
+        if (inFlight) { queued = true; return; }
+        inFlight = true;
+        this.getEnrolledCourses(userId, email).then((c) => {
+          // Emit only on real change: repeated snapshots with the same
+          // courses/progress caused Continue Learning to blink.
+          const signature = (c || []).map((x: any) =>
+            `${x.slug || x.id}|${x.title}|${clampProgressPercent(x.progress)}`).join(';;');
+          if (!stopped && signature !== lastSignature) {
+            lastSignature = signature;
+            onChange(c);
+          }
+        }).catch(() => {}).finally(() => {
+          inFlight = false;
+          if (queued && !stopped) { queued = false; refresh(); }
+        });
+      }, 600);
     };
     const specs: Array<[string, string, string]> = [
       ['enrollments', 'user_id', userId],
@@ -2676,8 +2691,17 @@ class CourseService {
     ];
     const unsubs = specs.map(([coll, field, value]) => {
       try {
+        let lastSnap = '';
         return onSnapshot(query(collection(db, coll), where(field, '==', value)),
-          () => refresh(), () => {});
+          (snap) => {
+            const sig = snap.docs.map((d) => {
+              const data: any = d.data() || {};
+              return `${d.id}:${data.progress ?? data.progressPercent ?? data.progress_percent ?? ''}:${data.completed_lessons?.length ?? data.completedLessons?.length ?? ''}`;
+            }).join('|');
+            if (sig === lastSnap) return;
+            lastSnap = sig;
+            refresh();
+          }, () => {});
       } catch { return () => {}; }
     });
     return () => { stopped = true; clearTimeout(timer); unsubs.forEach((u) => { try { u(); } catch {} }); };
