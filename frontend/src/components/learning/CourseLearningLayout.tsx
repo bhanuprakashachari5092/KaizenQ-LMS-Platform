@@ -24,7 +24,27 @@ import { useCourseExitGuard } from '@/hooks/useCourseExitGuard';
 import { AssessmentQuiz } from './AssessmentQuiz';
 import { buildModuleAssessment } from '@/services/assessmentQuestions';
 
-const AITutorDrawer = lazy(() => import('./AITutorDrawer').then(m => ({ default: m.AITutorDrawer })));
+const AITutorDrawer = lazy(async () => {
+  try {
+    const m = await import('./AITutorDrawer');
+    try { sessionStorage.removeItem('chunk_failed_AITutorDrawer'); } catch {}
+    return { default: m.AITutorDrawer };
+  } catch (error: any) {
+    const isChunkError =
+      error?.message?.includes('Failed to fetch dynamically imported module') ||
+      error?.message?.includes('Importing a module script failed');
+    if (isChunkError) {
+      try {
+        if (!sessionStorage.getItem('chunk_failed_AITutorDrawer')) {
+          sessionStorage.setItem('chunk_failed_AITutorDrawer', 'true');
+          window.location.reload();
+          return { default: () => null };
+        }
+      } catch {}
+    }
+    throw error;
+  }
+});
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -364,7 +384,7 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
         } else {
           const completedIds = readCompletedLocal().map(String);
           const firstUncompleted = allLessons.find((l) => !completedIds.includes(String(l.id)));
-          const targetId = firstUncompleted ? firstUncompleted.id : allLessons[0].id;
+          const targetId = firstUncompleted ? firstUncompleted.id : allLessons[0]?.id;
           setSelectedLessonId((prev) => (String(prev) === String(targetId) ? prev : targetId));
         }
       }

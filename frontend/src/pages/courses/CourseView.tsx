@@ -20,8 +20,32 @@ const lazyComponent = <T extends Record<string, any>, K extends keyof T>(
   name: K
 ) => {
   const LazyComp = lazy(async () => {
-    const mod = await importFn();
-    return { default: mod[name] };
+    try {
+      const mod = await importFn();
+      try { sessionStorage.removeItem(`chunk_failed_${String(name)}`); } catch {}
+      return { default: mod[name] };
+    } catch (error: any) {
+      // A deploy while the tab was open invalidates lazy chunk hashes:
+      // enrolling then opening the player fetched a deleted chunk and the
+      // route error boundary showed "Learning Experience Notice" for every
+      // course. Reload once to pick up the new bundle (same recovery the
+      // router lazyLoad already does).
+      const isChunkError =
+        error?.message?.includes('Failed to fetch dynamically imported module') ||
+        error?.message?.includes('Importing a module script failed') ||
+        error?.name === 'ChunkLoadError';
+      if (isChunkError) {
+        const key = `chunk_failed_${String(name)}`;
+        try {
+          if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, 'true');
+            window.location.reload();
+            return { default: () => null };
+          }
+        } catch {}
+      }
+      throw error;
+    }
   });
   const ComponentWithSuspense = (props: any) => (
     <Suspense
@@ -577,12 +601,31 @@ export const CourseView: React.FC = () => {
   const meta = useMemo(() => getCourseMeta(effectiveCourse), [effectiveCourse]);
 
   const effectiveModules = useMemo(() => {
-    return (courseModules && courseModules.length > 0)
-      ? courseModules
-      : (effectiveCourse?.modules && effectiveCourse.modules.length > 0)
-      ? effectiveCourse.modules
-      : [];
-  }, [courseModules, effectiveCourse?.modules]);
+    if (courseModules && courseModules.length > 0) return courseModules;
+    if (effectiveCourse?.modules && effectiveCourse.modules.length > 0) return effectiveCourse.modules;
+    // Syllabus-only courses (e.g. Java Through OOPs, DSA fallback records
+    // ship modules: [] with a full syllabus): derive one lesson per
+    // syllabus module so an enrolled student always lands on a first
+    // lesson instead of an empty player when module loading returns [].
+    const syllabus = (effectiveCourse as any)?.syllabus;
+    if (Array.isArray(syllabus) && syllabus.length > 0) {
+      return syllabus.filter(Boolean).map((item: any, idx: number) => ({
+        id: item.id || `module-${idx + 1}`,
+        title: item.title || `Module ${idx + 1}`,
+        duration: item.duration || '2 Hours',
+        lessons: [{
+          id: `${item.id || `module-${idx + 1}`}-notes`,
+          title: item.title || `Module ${idx + 1}`,
+          description: item.description || '',
+          readingContent: item.description || item.title || 'Welcome to this module.',
+          content: item.description || item.title || 'Welcome to this module.',
+          duration: item.duration || '45 mins',
+          type: 'reading',
+        }],
+      }));
+    }
+    return [];
+  }, [courseModules, effectiveCourse?.modules, (effectiveCourse as any)?.syllabus]);
 
   const playerModules = useMemo(() => {
     return mapCourseModulesToPlayerModules(effectiveModules);
