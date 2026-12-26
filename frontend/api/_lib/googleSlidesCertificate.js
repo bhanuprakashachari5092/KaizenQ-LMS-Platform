@@ -366,24 +366,47 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
   else glyphX = x + inset;
 
   const isCourse = box.placeholder === '{{Course_Name}}';
-  if (lineCount > 1) {
+  const isName = box.placeholder === '{{Full_Name}}';
+  const isCertId = box.placeholder === '{{Cert_ID}}';
+  const centerX = centerOnPage ? page.getWidth() / 2 : x + w / 2;
+  if (isCertId) {
+    // Round 3 (Manoj 18:43 screenshot): the value-line cover whited out
+    // "CERTIFICATE ID" leaving only "CE". Cover ONLY the placeholder
+    // glyph span, lowered for brace descenders; the label is redrawn
+    // below after the value, so it is fully visible either way.
+    const coverW = Math.min(w, phW * 1.35 + 8);
+    const coverH = size * 1.5;
+    page.drawRectangle({
+      x: clamp(centerX - coverW / 2, x, x + w - coverW),
+      y: ry + (rh - coverH) / 2 - size * 0.18,
+      width: coverW, height: coverH, color: box.cover,
+    });
+  } else if (lineCount > 1) {
     // White cover of the value line only — never the label line above it.
     page.drawRectangle({ x: x + 1, y: ry + 0.5, width: w - 2, height: rh - 1, color: box.cover });
-  } else {
-    // Cover just the glyph span (template font is wider than Helvetica,
-    // hence 1.25x), full line height for name/date on white, glyph height
-    // only for the course so the bar image is barely touched.
-    const coverW = Math.min(w, phW * 1.25 + 8);
-    const coverH = isCourse ? Math.min(rh, size * 1.25) : rh;
-    const coverY = isCourse ? ry + (rh - coverH) / 2 : ry;
+  } else if (isName || isCourse) {
+    // Round 3: placeholder glyphs sit LOWER than the line slice — the
+    // "{{...}}" braces spilled below the old cover, crossing the name
+    // line / showing inside the blue bar. Cover taller and wider,
+    // extending well below the box (white for name, bar colour for
+    // course); the name underline segment is redrawn afterwards.
+    const coverW = Math.min(page.getWidth() * 0.72, phW * 1.65 + 18);
+    const coverH = rh + size * (isCourse ? 0.7 : 1.3);
+    const coverY = ry - size * (isCourse ? 0.7 : 0.95);
     page.drawRectangle({
-      x: clamp(glyphX - 4, x, x + w - coverW), y: coverY,
-      width: coverW, height: coverH, color: box.cover,
+      x: clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4),
+      y: coverY, width: coverW, height: coverH, color: box.cover,
+    });
+    box._coverW = coverW;
+  } else {
+    const coverW = Math.min(w, phW * 1.25 + 8);
+    page.drawRectangle({
+      x: clamp(glyphX - 4, x, x + w - coverW), y: ry,
+      width: coverW, height: rh, color: box.cover,
     });
   }
   if (!text) return;
 
-  const centerX = centerOnPage ? page.getWidth() / 2 : x + w / 2;
   const maxW = centerOnPage
     ? Math.min(page.getWidth() * 0.66, Math.max(w, page.getWidth() * 0.5))
     : Math.max(10, w - 8);
@@ -403,6 +426,33 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
     const tw = font.widthOfTextAtSize(line, size);
     page.drawText(line, { x: centerX - tw / 2, y: cursorY, size, font, color: box.color });
     cursorY -= lineH;
+  }
+  if (isName && box._coverW) {
+    // The taller white cover erases the underline segment under the
+    // name; redraw it across the covered width so it joins the
+    // original line on both sides.
+    const lineY = ry - size * 0.28;
+    page.drawLine({
+      start: { x: centerX - box._coverW / 2, y: lineY },
+      end: { x: centerX + box._coverW / 2, y: lineY },
+      thickness: 1.1, color: rgb(0.1, 0.25, 0.55),
+    });
+  }
+  if (isCertId) {
+    // Guarantee the label: cover any partial remnant ("CE") in the band
+    // above the value and redraw "CERTIFICATE ID" centred over it.
+    const label = 'CERTIFICATE ID';
+    const labelSize = clamp(size * 0.72, 6.5, 10);
+    const labelW = fonts.bold.widthOfTextAtSize(label, labelSize);
+    const bandY = ry + rh - 2;
+    page.drawRectangle({
+      x: centerX - labelW / 2 - 7, y: bandY,
+      width: labelW + 14, height: labelSize * 1.9, color: rgb(1, 1, 1),
+    });
+    page.drawText(label, {
+      x: centerX - labelW / 2, y: bandY + labelSize * 0.55,
+      size: labelSize, font: fonts.bold, color: rgb(0.15, 0.15, 0.15),
+    });
   }
 }
 
