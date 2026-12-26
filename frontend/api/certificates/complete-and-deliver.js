@@ -230,17 +230,18 @@ export default async (req, res) => {
       });
     });
 
-    // Certificate PDF from Manoj's Google Slides template, saved to Drive.
-    // Reuse the saved Drive PDF on repeat claims (no duplicates); backfill
-    // older certificates that have no Drive file yet. A Slides/Drive failure
-    // is reported in templateError and NO substitute design is emailed or
-    // previewed — the registry ID stays valid, the PDF retries next claim.
+    // Certificate PDF from Manoj's Google Slides template (export+overlay,
+    // no Drive copy — service accounts have no storage quota). Generated
+    // bytes serve preview/download/email; a Drive save is optional only.
+    // A template failure is reported in templateError and NO substitute
+    // design is emailed or previewed — the registry ID stays valid.
     let pdfBytes = null;
     let driveFileId = prevDriveFileId;
     let driveLink = prevDriveLink;
     let certificateSource = driveFileId ? 'google-slides' : 'google-slides-failed';
     let usedCredentialSource = credentialSource();
     let templateError = null;
+    let driveError = null;
     if (!driveFileId || body.forceRegenerate) {
       try {
         const slides = await generateSlidesCertificate({
@@ -260,7 +261,13 @@ export default async (req, res) => {
             lastTemplateError: null,
           }, { merge: true });
         } else if (slides.driveError) {
-          templateError = `Slides PDF generated but Drive save failed: ${slides.driveError}`;
+          // Optional Drive save failed (e.g. service-account quota); the
+          // certificate PDF itself is fine — do not surface as an error.
+          driveError = slides.driveError;
+          console.error(`[certificates] Optional Drive save failed for ${certificateId}:`, driveError);
+        }
+        if (pdfBytes) {
+          await certDocRef.set({ certificateTemplate: 'google-slides', lastTemplateError: null }, { merge: true }).catch(() => {});
         }
       } catch (e) {
         templateError = e.message || String(e);
@@ -289,6 +296,7 @@ export default async (req, res) => {
       googleDriveFileId: driveFileId,
       certificateSource,
       templateError,
+      driveError,
       credentialSource: usedCredentialSource,
       previewUrl: `${downloadUrl}&preview=1`,
       pdfUrl: downloadUrl,

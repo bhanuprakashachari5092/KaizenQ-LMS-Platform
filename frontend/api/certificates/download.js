@@ -1,9 +1,10 @@
 /**
  * GET /api/certificates/download?certificateId=KQ-2026-0001
  * Requires Authorization: Bearer <Firebase ID token> of the certificate
- * owner (or an admin profile). Serves the Google Slides template PDF saved
- * in Drive at claim time; certificates issued before the Slides template
- * are generated + saved on first download/preview. ?preview=1 serves the
+ * owner (or an admin profile). Serves the PDF generated from Manoj's
+ * Google Slides template (export+overlay, no Drive copy/quota); a saved
+ * Drive copy is used when present, otherwise generated on each request.
+ * ?preview=1 serves the
  * same PDF inline for the modal preview. If Slides/Drive generation fails
  * this returns 502 { templateError, credentialSource } — it must NEVER
  * silently substitute the old built-in design (Manoj, 26 Dec 2026).
@@ -34,8 +35,15 @@ export default async (req, res) => {
     let pdfBytes = null;
     try {
       if (cert.googleDriveFileId) {
-        pdfBytes = await downloadDrivePdf(cert.googleDriveFileId);
-      } else {
+        try {
+          pdfBytes = await downloadDrivePdf(cert.googleDriveFileId);
+        } catch (driveErr) {
+          // Saved copy unreadable — regenerate from the template instead
+          // of failing the student.
+          console.error(`[certificates] Saved Drive PDF unreadable for ${certificateId}, regenerating:`, driveErr.message);
+        }
+      }
+      if (!pdfBytes) {
         const slides = await generateSlidesCertificate({
           studentName: cert.studentName,
           courseTitle: cert.courseTitle || cert.courseName,
@@ -43,15 +51,15 @@ export default async (req, res) => {
           certificateId,
         });
         pdfBytes = slides.pdfBytes;
-        if (slides.driveFileId) {
-          await snap.docs[0].ref.set({
+        await snap.docs[0].ref.set({
+          ...(slides.driveFileId ? {
             googleDriveFileId: slides.driveFileId,
             googleDriveLink: slides.driveLink,
-            certificateTemplate: 'google-slides',
             certificatePdfUpdatedAt: new Date().toISOString(),
-            lastTemplateError: null,
-          }, { merge: true });
-        }
+          } : {}),
+          certificateTemplate: 'google-slides',
+          lastTemplateError: null,
+        }, { merge: true }).catch(() => {});
       }
     } catch (e) {
       const templateError = e.message || String(e);
