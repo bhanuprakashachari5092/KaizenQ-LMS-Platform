@@ -59,6 +59,7 @@ const StudentSignup = lazyLoad(() => import('@/pages/StudentSignup'), 'StudentSi
 const ForgotPassword = lazyLoad(() => import('@/pages/auth/ForgotPassword'), 'ForgotPassword');
 const VerifyEmail = lazyLoad(() => import('@/pages/auth/VerifyEmail'), 'VerifyEmail');
 const Unauthorized = lazyLoad(() => import('@/pages/auth/Unauthorized'), 'Unauthorized');
+const QuantumLab = lazyLoad(() => import('@/pages/QuantumLab'), 'QuantumLab');
 const LmsHub = lazyLoad(() => import('@/pages/lms/LmsHub').then(m => ({ LmsHub: m.LmsHub })), 'LmsHub');
 const Dashboard = lazyLoad(() => import('@/pages/dashboard/Dashboard'), 'Dashboard');
 const PracticeLabPage = lazyLoad(() => import('@/pages/dashboard/PracticeLabPage'), 'PracticeLabPage');
@@ -134,6 +135,7 @@ const router = createBrowserRouter([
       { path: 'internship/:slug', element: <CareersPage /> },
       { path: 'jobs', element: <Navigate to="/careers" replace /> },
       { path: 'lms', element: <LmsHub /> },
+      { path: 'quantum-lab', element: <QuantumLab /> },
       { path: 'text-courses/demo', element: <TextCourseViewerPage /> },
       { path: 'about', element: <AboutPage /> },
       { path: 'contact', element: <ContactPage /> },
