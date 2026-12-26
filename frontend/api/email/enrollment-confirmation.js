@@ -8,7 +8,9 @@
  * "pending"/"failed" docs are RETRIED on the next call (e.g. after the
  * Resend key/domain is fixed), so a queued mail is never blocked forever.
  * Env vars (Vercel, Production; redeploy after changing):
- *   RESEND_API_KEY            - Resend API key (required to actually send)
+ *   BREVO_API_KEY             - Brevo transactional API key (primary sender,
+ *                               kaizenq.in DKIM/DMARC verified in Brevo)
+ *   RESEND_API_KEY            - Resend fallback if Brevo key absent/fails
  *   CERTIFICATE_FROM_EMAIL    - sender on a VERIFIED domain, e.g.
  *                               KaizenQ <hello@kaizenq.in>. Required to mail
  *                               students: without it the fallback
@@ -20,7 +22,7 @@
  *   SUPPORT_EMAIL             - optional, shown in the email footer
  */
 import { getAdmin, verifyBearerToken } from '../_lib/certificate.js';
-import { emailShell, emailButton, emailParagraph, escapeHtml, sendResendEmail, resolveSender } from '../_lib/email.js';
+import { emailShell, emailButton, emailParagraph, escapeHtml, sendTransactionalEmail, resolveSender, resolveBrevoSender } from '../_lib/email.js';
 
 export function buildEnrollmentEmail({ studentName, courseTitle, courseSlug }) {
   const courseUrl = courseSlug
@@ -102,7 +104,10 @@ export default async (req, res) => {
     const prevAttempts = Number(prev.attempts) || 0;
 
     const mail = buildEnrollmentEmail({ studentName, courseTitle, courseSlug });
-    const { from, isOnboardingSender } = resolveSender();
+    const useBrevo = Boolean(process.env.BREVO_API_KEY);
+    const brevoSender = resolveBrevoSender();
+    const { from: resendFrom, isOnboardingSender } = resolveSender();
+    const from = useBrevo ? `${brevoSender.name} <${brevoSender.email}>` : resendFrom;
     const now = new Date().toISOString();
     const base = {
       type: 'enrollment_confirmation',
@@ -116,17 +121,15 @@ export default async (req, res) => {
       created_at: prev.created_at || now,
       last_attempt_at: now,
     };
-    const domainHint = 'Verify kaizenq.in in Resend (Domains → Add Domain → add the DKIM/SPF DNS records shown → wait for Verified), '
-      + 'then set CERTIFICATE_FROM_EMAIL="KaizenQ <hello@kaizenq.in>" in Vercel Production and redeploy. '
-      + 'Until then onboarding@resend.dev only delivers to the Resend account owner.';
+    const domainHint = 'kaizenq.in is authenticated in Brevo. Set BREVO_API_KEY in Vercel Production (from Brevo SMTP & API) and redeploy; sender hello@kaizenq.in.';
 
-    if (!process.env.RESEND_API_KEY) {
+    if (!process.env.BREVO_API_KEY && !process.env.RESEND_API_KEY) {
       console.warn('[enrollment-email] RESEND_API_KEY not set; queued pending', { enrollmentId, isRetry });
       await queueRef.set({
         ...base, status: 'pending', attempts: prevAttempts,
-        reason: 'RESEND_API_KEY not set', last_error: 'RESEND_API_KEY not set', hint: domainHint,
+        reason: 'BREVO_API_KEY/RESEND_API_KEY not set', last_error: 'No email API key set', hint: 'Set BREVO_API_KEY in Vercel Production and redeploy.',
       });
-      return res.status(200).json({ success: true, sent: false, queued: true, status: 'pending', reason: 'RESEND_API_KEY not set' });
+      return res.status(200).json({ success: true, sent: false, queued: true, status: 'pending', reason: 'BREVO_API_KEY not set' });
     }
 
     if (isOnboardingSender) {
@@ -134,12 +137,12 @@ export default async (req, res) => {
     }
     // Claim before sending so a double-click/parallel checkout can't double-send.
     await queueRef.set({ ...base, status: 'sending', attempts: prevAttempts + 1 });
-    const result = await sendResendEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text });
+    const result = await sendTransactionalEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text });
 
     if (result.ok) {
       await queueRef.set({
         ...base, status: 'sent', attempts: prevAttempts + 1, sent_at: new Date().toISOString(),
-        resend_id: result.id, reason: null, last_error: null, hint: null,
+        provider: result.provider || null, provider_message_id: result.id, resend_id: result.provider === 'resend' ? result.id : null, reason: null, last_error: null, hint: null,
       });
       return res.status(200).json({ success: true, sent: true, status: 'sent', retried: isRetry });
     }
@@ -149,7 +152,7 @@ export default async (req, res) => {
     // = pending. Both are retried on the next trigger.
     const reason = result.domainNotVerified
       ? 'domain_not_verified'
-      : (result.httpStatus ? `resend_http_${result.httpStatus}` : 'resend_request_failed');
+      : (result.httpStatus ? `${result.provider || 'email'}_http_${result.httpStatus}` : `${result.provider || 'email'}_request_failed`);
     const status = result.httpStatus && result.httpStatus < 500 && result.httpStatus !== 429 ? 'failed' : 'pending';
     console.error('[enrollment-email] Resend send failed', {
       enrollmentId, status, reason, httpStatus: result.httpStatus,

@@ -147,3 +147,51 @@ export async function sendResendEmail({ to, subject, html, text }, env = process
     domainNotVerified,
   };
 }
+
+
+/**
+ * Brevo transactional sender (primary). kaizenq.in is authenticated in
+ * Brevo (DKIM/DMARC verified), so hello@kaizenq.in can mail students.
+ * Env: BREVO_API_KEY; optional BREVO_FROM_EMAIL / ENROLLMENT_FROM_EMAIL.
+ */
+export function resolveBrevoSender(env = process.env) {
+  const raw = String(env.BREVO_FROM_EMAIL || env.ENROLLMENT_FROM_EMAIL || 'KaizenQ <hello@kaizenq.in>')
+    .trim().replace(/^["']|["']$/g, '');
+  const m = raw.match(/^(.*?)\s*<([^>]+)>$/);
+  return m ? { name: m[1].trim() || 'KaizenQ', email: m[2].trim() } : { name: 'KaizenQ', email: raw };
+}
+
+export async function sendBrevoEmail({ to, subject, html, text }, env = process.env) {
+  const sender = resolveBrevoSender(env);
+  const from = `${sender.name} <${sender.email}>`;
+  const base = { from, provider: 'brevo', isOnboardingSender: false, domainNotVerified: false };
+  if (!env.BREVO_API_KEY) return { ...base, ok: false, skipped: 'BREVO_API_KEY not set', httpStatus: null, error: 'BREVO_API_KEY not set' };
+  let res;
+  try {
+    res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ sender, to: [{ email: to }], subject, htmlContent: html, textContent: text }),
+    });
+  } catch (err) {
+    return { ...base, ok: false, httpStatus: null, error: `Brevo request failed: ${err?.message || err}` };
+  }
+  const rawBody = await res.text().catch(() => '');
+  let data = null; try { data = rawBody ? JSON.parse(rawBody) : null; } catch {}
+  if (res.ok) return { ...base, ok: true, httpStatus: res.status, id: data?.messageId || null, error: null };
+  return { ...base, ok: false, httpStatus: res.status, id: null,
+    error: String(data?.message || rawBody || `Brevo HTTP ${res.status}`).slice(0, 500),
+    errorName: data?.code || null };
+}
+
+/** Brevo first when BREVO_API_KEY set; Resend fallback otherwise/on failure. */
+export async function sendTransactionalEmail(mail, env = process.env) {
+  if (env.BREVO_API_KEY) {
+    const r = await sendBrevoEmail(mail, env);
+    if (r.ok || !env.RESEND_API_KEY) return r;
+    const fallback = await sendResendEmail(mail, env);
+    return fallback.ok ? { ...fallback, provider: 'resend' } : r;
+  }
+  const r = await sendResendEmail(mail, env);
+  return { ...r, provider: 'resend' };
+}
