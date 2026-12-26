@@ -12,6 +12,7 @@
  * per student+course, unique ID KQ-YYYY-XXXX from a Firestore counter.
  */
 import { formatCertificateId, generateCertificatePdf, getAdmin, verifyBearerToken, sendCertificateEmail } from '../_lib/certificate.js';
+import { generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
 
 export default async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -88,6 +89,8 @@ export default async (req, res) => {
     let issuedName = studentName;
     let issuedTitle = courseTitle;
     let issuedDate = dateStr;
+    let prevDriveFileId = null;
+    let prevDriveLink = null;
     await db.runTransaction(async (tx) => {
       const existing = await tx.get(certDocRef);
       if (existing.exists && existing.data().certificateId) {
@@ -96,6 +99,8 @@ export default async (req, res) => {
         issuedName = prev.studentName || issuedName;
         issuedTitle = prev.courseTitle || prev.courseName || issuedTitle;
         issuedDate = prev.completionDate || issuedDate;
+        prevDriveFileId = prev.googleDriveFileId || null;
+        prevDriveLink = prev.googleDriveLink || null;
         alreadyIssued = true;
         return;
       }
@@ -123,7 +128,44 @@ export default async (req, res) => {
       });
     });
 
-    const pdfBytes = await generateCertificatePdf({ studentName: issuedName, courseTitle: issuedTitle, date: issuedDate, certificateId });
+    // Certificate PDF from Manoj's Google Slides template, saved to Drive.
+    // Reuse the saved Drive PDF on repeat claims (no duplicates); backfill
+    // older certificates that have no Drive file yet. Any Slides/Drive
+    // failure falls back to the built-in master PDF so a student who
+    // finished a course is never blocked.
+    let pdfBytes = null;
+    let driveFileId = prevDriveFileId;
+    let driveLink = prevDriveLink;
+    let certificateSource = driveFileId ? 'google-slides' : 'fallback-pdf';
+    let templateError = null;
+    if (!driveFileId || body.forceRegenerate) {
+      try {
+        const slides = await generateSlidesCertificate({
+          studentName: issuedName, courseTitle: issuedTitle, date: issuedDate, certificateId,
+        });
+        pdfBytes = slides.pdfBytes;
+        certificateSource = 'google-slides';
+        if (slides.driveFileId) {
+          driveFileId = slides.driveFileId;
+          driveLink = slides.driveLink;
+          await certDocRef.set({
+            googleDriveFileId: driveFileId,
+            googleDriveLink: driveLink,
+            certificateTemplate: 'google-slides',
+            certificatePdfUpdatedAt: new Date().toISOString(),
+          }, { merge: true });
+        } else if (slides.driveError) {
+          templateError = `Slides PDF generated but Drive save failed: ${slides.driveError}`;
+        }
+      } catch (e) {
+        templateError = e.message || String(e);
+        console.error(`[certificates] Google Slides generation failed for ${certificateId}, using fallback PDF:`, templateError);
+      }
+    }
+    if (!pdfBytes && (!alreadyIssued || body.forceRegenerate)) {
+      pdfBytes = await generateCertificatePdf({ studentName: issuedName, courseTitle: issuedTitle, date: issuedDate, certificateId });
+      if (certificateSource !== 'google-slides') certificateSource = 'fallback-pdf';
+    }
 
     // Email only on first issuance (or explicit forceRegenerate), and only
     // when RESEND_API_KEY is configured; never block issuance on email.
@@ -141,7 +183,10 @@ export default async (req, res) => {
       success: true,
       certificateId,
       verificationId: certificateId,
-      googleDriveLink: downloadUrl,
+      googleDriveLink: driveLink || downloadUrl,
+      googleDriveFileId: driveFileId,
+      certificateSource,
+      templateError,
       pdfUrl: downloadUrl,
       emailSent: email.sent,
       alreadyIssued,
