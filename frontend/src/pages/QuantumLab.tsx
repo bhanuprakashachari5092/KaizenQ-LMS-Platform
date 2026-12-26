@@ -17,20 +17,20 @@ const basis = (i: number, n: number) => i.toString(2).padStart(n, '0');
 const bitAt = (i: number, q: number, n: number) => (i >> (n - 1 - q)) & 1;
 const S = Math.SQRT1_2;
 
-type GateDef = { m: C[][]; eq: string; te: string };
+type GateDef = { m: C[][]; eq: string; desc: string };
 const GATES: Record<string, GateDef> = {
-  H: { m: [[c(S), c(S)], [c(S), c(-S)]], eq: 'H = (1/√2)[[1,1],[1,−1]]', te: 'Superposition create chestundi (50-50).' },
-  X: { m: [[c(0), c(1)], [c(1), c(0)]], eq: 'X = [[0,1],[1,0]]  (Pauli-X, NOT)', te: 'Qubit flip: |0⟩↔|1⟩.' },
-  Y: { m: [[c(0), c(0, -1)], [c(0, 1), c(0)]], eq: 'Y = [[0,−i],[i,0]]  (Pauli-Y)', te: 'Flip + phase (i) kalipi.' },
-  Z: { m: [[c(1), c(0)], [c(0), c(-1)]], eq: 'Z = [[1,0],[0,−1]]  (Pauli-Z)', te: 'Phase flip: |1⟩ → −|1⟩. Probability maradu.' },
-  S: { m: [[c(1), c(0)], [c(0), c(0, 1)]], eq: 'S = [[1,0],[0,i]]  (phase π/2)', te: 'Phase 90° rotate.' },
-  T: { m: [[c(1), c(0)], [c(0), c(S, S)]], eq: 'T = [[1,0],[0,e^{iπ/4}]]  (phase π/4)', te: 'Phase 45° rotate.' },
+  H: { m: [[c(S), c(S)], [c(S), c(-S)]], eq: 'H = (1/√2)[[1,1],[1,−1]]', desc: 'Creates an equal superposition (50-50).' },
+  X: { m: [[c(0), c(1)], [c(1), c(0)]], eq: 'X = [[0,1],[1,0]]  (Pauli-X, NOT)', desc: 'Flips the qubit: |0⟩ ↔ |1⟩.' },
+  Y: { m: [[c(0), c(0, -1)], [c(0, 1), c(0)]], eq: 'Y = [[0,−i],[i,0]]  (Pauli-Y)', desc: 'Flip combined with a phase factor of i.' },
+  Z: { m: [[c(1), c(0)], [c(0), c(-1)]], eq: 'Z = [[1,0],[0,−1]]  (Pauli-Z)', desc: 'Phase flip: |1⟩ → −|1⟩. Probabilities are unchanged.' },
+  S: { m: [[c(1), c(0)], [c(0), c(0, 1)]], eq: 'S = [[1,0],[0,i]]  (phase π/2)', desc: 'Rotates the phase by 90°.' },
+  T: { m: [[c(1), c(0)], [c(0), c(S, S)]], eq: 'T = [[1,0],[0,e^{iπ/4}]]  (phase π/4)', desc: 'Rotates the phase by 45°.' },
 };
 const rotGate = (axis: string, deg: number): GateDef => {
   const t = deg * Math.PI / 180, co = Math.cos(t / 2), si = Math.sin(t / 2);
-  if (axis === 'Rx') return { m: [[c(co), c(0, -si)], [c(0, -si), c(co)]], eq: `Rx(${deg}°) = cos(θ/2)I − i·sin(θ/2)X`, te: `X-axis chuttu ${deg}° rotation.` };
-  if (axis === 'Ry') return { m: [[c(co), c(-si)], [c(si), c(co)]], eq: `Ry(${deg}°) = [[cos θ/2, −sin θ/2],[sin θ/2, cos θ/2]]`, te: `Y-axis chuttu ${deg}° rotation.` };
-  return { m: [[c(co, -si), c(0)], [c(0), c(co, si)]], eq: `Rz(${deg}°) = diag(e^{−iθ/2}, e^{iθ/2})`, te: `Z-axis chuttu phase rotation ${deg}°.` };
+  if (axis === 'Rx') return { m: [[c(co), c(0, -si)], [c(0, -si), c(co)]], eq: `Rx(${deg}°) = cos(θ/2)I − i·sin(θ/2)X`, desc: `Rotation of ${deg}° about the X axis.` };
+  if (axis === 'Ry') return { m: [[c(co), c(-si)], [c(si), c(co)]], eq: `Ry(${deg}°) = [[cos θ/2, −sin θ/2],[sin θ/2, cos θ/2]]`, desc: `Rotation of ${deg}° about the Y axis.` };
+  return { m: [[c(co, -si), c(0)], [c(0), c(co, si)]], eq: `Rz(${deg}°) = diag(e^{−iθ/2}, e^{iθ/2})`, desc: `Phase rotation of ${deg}° about the Z axis.` };
 };
 
 function applyMatrix(state: C[], m: C[][], q: number, n: number): C[] {
@@ -79,11 +79,31 @@ function concurrence(state: C[], n: number): number | null {
 function BlochCanvas({ vec, label, sub }: { vec: [number, number, number]; label: string; sub: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const cur = useRef<[number, number, number]>([0, 0, 1]);
+  const vecRef = useRef(vec);
+  vecRef.current = vec;
+  // Mobile / coarse-pointer devices get a smaller canvas (lower effective DPR),
+  // fewer wireframe segments, no shadow blur, and a 30 fps cap so the
+  // animation stays smooth instead of hanging the page.
+  const isMobile = typeof window !== 'undefined' &&
+    (window.matchMedia('(max-width: 768px)').matches || window.matchMedia('(pointer: coarse)').matches);
+  const size = isMobile ? 220 : 300;
   useEffect(() => {
-    let raf = 0; const t0 = performance.now();
+    const cv = ref.current; if (!cv) return;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    const seg = isMobile ? 36 : 64;              // wireframe resolution
+    const latCount: number = isMobile ? 3 : 5;           // latitude rings
+    const lonCount = isMobile ? 3 : 6;           // longitude rings
+    const frameMs = isMobile ? 1000 / 30 : 0;    // throttle RAF on mobile
+    const lerp = isMobile ? 0.10 : 0.055;
+    let raf = 0, running = false, last = 0;
+    const t0 = performance.now();
     const draw = (t: number) => {
-      const cv = ref.current, ctx = cv?.getContext('2d'); if (!cv || !ctx) return;
-      cur.current = cur.current.map((v, i) => v + (vec[i] - v) * 0.055) as [number, number, number];
+      if (!running) return;
+      raf = requestAnimationFrame(draw);
+      if (frameMs && t - last < frameMs) return; // skip frame (throttle)
+      last = t;
+      const target = vecRef.current;
+      cur.current = cur.current.map((v, i) => v + (target[i] - v) * lerp) as [number, number, number];
       const [vx, vy, vz] = cur.current;
       const W = cv.width, cx = W / 2, cy = W / 2, R = W * 0.34;
       const ang = (t - t0) / 3200, tilt = 0.45;
@@ -94,7 +114,6 @@ function BlochCanvas({ vec, label, sub }: { vec: [number, number, number]; label
         return [cx + xr * s, cy - y2 * s, z2] as const;
       };
       ctx.clearRect(0, 0, W, W);
-      // shaded sphere body
       const g = ctx.createRadialGradient(cx - R * .45, cy - R * .55, R * .08, cx, cy, R * 1.3);
       g.addColorStop(0, 'rgba(221,214,254,.95)'); g.addColorStop(.55, 'rgba(167,139,250,.45)'); g.addColorStop(1, 'rgba(49,46,129,.18)');
       ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
@@ -103,37 +122,44 @@ function BlochCanvas({ vec, label, sub }: { vec: [number, number, number]; label
         ctx.beginPath(); pts.forEach((p, i) => { const [px, py] = proj(...p); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
         ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
       };
-      for (let k = -2; k <= 2; k++) { const z = k / 3, r = Math.sqrt(1 - z * z);
-        ring(Array.from({ length: 65 }, (_, s) => { const a = s / 64 * 2 * Math.PI; return [r * Math.cos(a), r * Math.sin(a), z] as [number, number, number]; }),
-          k === 0 ? 'rgba(234,88,12,.85)' : 'rgba(124,58,237,.30)', k === 0 ? 2 : 1); } // equator highlighted
-      for (let k = 0; k < 6; k++) { const ph = k * Math.PI / 6;
-        ring(Array.from({ length: 65 }, (_, s) => { const th = s / 64 * 2 * Math.PI; return [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)] as [number, number, number]; }), 'rgba(249,115,22,.22)'); }
-      // axes x/y/z with labels
+      for (let k = 0; k < latCount; k++) {
+        const z = latCount === 1 ? 0 : -2 / 3 + (4 / 3) * (k / (latCount - 1)), r = Math.sqrt(Math.max(0, 1 - z * z));
+        const equator = Math.abs(z) < 0.01;
+        ring(Array.from({ length: seg + 1 }, (_, s) => { const a = s / seg * 2 * Math.PI; return [r * Math.cos(a), r * Math.sin(a), z] as [number, number, number]; }),
+          equator ? 'rgba(234,88,12,.85)' : 'rgba(124,58,237,.30)', equator ? 2 : 1);
+      }
+      for (let k = 0; k < lonCount; k++) { const ph = k * Math.PI / lonCount;
+        ring(Array.from({ length: seg + 1 }, (_, s) => { const th = s / seg * 2 * Math.PI; return [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)] as [number, number, number]; }), 'rgba(249,115,22,.22)'); }
       const axis = (v: [number, number, number], txt: string, col: string) => {
         const [x1, y1] = proj(-v[0] * 1.12, -v[1] * 1.12, -v[2] * 1.12), [x2, y2] = proj(v[0] * 1.22, v[1] * 1.22, v[2] * 1.22);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = col; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center'; ctx.fillText(txt, x2, y2 - 4);
+        ctx.fillStyle = col; ctx.font = `bold ${isMobile ? 13 : 15}px system-ui`; ctx.textAlign = 'center'; ctx.fillText(txt, x2, y2 - 4);
       };
       axis([1, 0, 0], 'x  |+⟩', '#059669'); axis([0, 1, 0], 'y  |+i⟩', '#0284c7'); axis([0, 0, 1], 'z  |0⟩', '#7c3aed');
-      const [bx, by] = proj(0, 0, -1.3); ctx.fillStyle = '#ea580c'; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center'; ctx.fillText('|1⟩', bx, by + 14);
-      // phase arc on equator (φ)
+      const [bx, by] = proj(0, 0, -1.3); ctx.fillStyle = '#ea580c'; ctx.font = `bold ${isMobile ? 13 : 15}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('|1⟩', bx, by + 14);
       const phi = Math.atan2(vy, vx), rr = Math.hypot(vx, vy);
-      if (rr > 0.08) ring(Array.from({ length: 33 }, (_, s) => { const a = phi * s / 32; return [Math.cos(a), Math.sin(a), 0] as [number, number, number]; }), 'rgba(2,132,199,.9)', 3);
-      // state arrow (length = |r|; short arrow ⇒ entangled/mixed)
+      if (rr > 0.08) ring(Array.from({ length: (isMobile ? 16 : 32) + 1 }, (_, s) => { const a = phi * s / (isMobile ? 16 : 32); return [Math.cos(a), Math.sin(a), 0] as [number, number, number]; }), 'rgba(2,132,199,.9)', 3);
       const [ax, ay] = proj(vx, vy, vz);
-      ctx.shadowColor = '#f97316'; ctx.shadowBlur = 16;
+      if (!isMobile) { ctx.shadowColor = '#f97316'; ctx.shadowBlur = 12; }
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ax, ay); ctx.strokeStyle = '#ea580c'; ctx.lineWidth = 4.5; ctx.lineCap = 'round'; ctx.stroke();
       ctx.beginPath(); ctx.arc(ax, ay, 9, 0, Math.PI * 2); ctx.fillStyle = '#f97316'; ctx.fill();
       ctx.shadowBlur = 0;
       ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fillStyle = '#312e81'; ctx.fill();
-      raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [vec]);
+    const start = () => { if (!running && !document.hidden) { running = true; last = 0; raf = requestAnimationFrame(draw); } };
+    const stop = () => { running = false; cancelAnimationFrame(raf); };
+    // Pause when scrolled offscreen or the tab is hidden.
+    const io = 'IntersectionObserver' in window
+      ? new IntersectionObserver(entries => entries.forEach(e => e.isIntersecting ? start() : stop()), { rootMargin: '80px' })
+      : null;
+    if (io) io.observe(cv); else start();
+    const onVis = () => document.hidden ? stop() : start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop(); io?.disconnect(); document.removeEventListener('visibilitychange', onVis); };
+  }, [isMobile]);
   return (
-    <div style={{ textAlign: 'center', minWidth: 240 }}>
-      <canvas ref={ref} width={300} height={300} style={{ width: 'min(300px,80vw)', height: 'auto' }} aria-label={`Bloch sphere ${label}`} />
+    <div style={{ textAlign: 'center', minWidth: 'min(240px,90vw)' }}>
+      <canvas ref={ref} width={size} height={size} style={{ width: `min(${size}px,80vw)`, height: 'auto', aspectRatio: '1', display: 'block', margin: '0 auto', touchAction: 'pan-y' }} aria-label={`Bloch sphere ${label}`} />
       <div style={{ fontWeight: 900 }}>{label}</div>
       <div style={{ fontSize: 12.5, opacity: .8, fontFamily: 'ui-monospace,monospace' }}>{sub}</div>
     </div>
@@ -154,7 +180,7 @@ export function QuantumLab() {
   const [control, setControl] = useState(0);
   const [target, setTarget] = useState(1);
   const [angle, setAngle] = useState(90);
-  const [log, setLog] = useState<string[]>(['Step 1: Bits create chei, tarvatha Convert chei.']);
+  const [log, setLog] = useState<string[]>(['Step 1: Create your bits, then convert them to qubits.']);
   const [equation, setEquation] = useState('Classical bits: b ∈ {0,1}');
   const [matrix, setMatrix] = useState<string[]>([]);
   const [measured, setMeasured] = useState<string | null>(null);
@@ -172,7 +198,7 @@ export function QuantumLab() {
 
   const checkChallenges = (st: C[], nn: number) => {
     const p = st.map(abs2);
-    if (nn >= 1 && p.some(x => Math.abs(x - 0.5) < 0.01) && p.filter(x => x > 0.01).length === 2) award('super', 10, 'Superposition create chesavu');
+    if (nn >= 1 && p.some(x => Math.abs(x - 0.5) < 0.01) && p.filter(x => x > 0.01).length === 2) award('super', 10, 'Created a superposition');
     if (nn === 2 && Math.abs(p[0] - .5) < .01 && Math.abs(p[3] - .5) < .01) award('bell', 25, 'Bell state (entanglement)');
     if (nn === 3 && Math.abs(p[0] - .5) < .01 && Math.abs(p[7] - .5) < .01) award('ghz', 40, 'GHZ state (3-qubit entanglement)');
     if (st.some(a => a.re < -0.1)) award('phase', 15, 'Negative amplitude / phase interference');
@@ -181,7 +207,7 @@ export function QuantumLab() {
   const convert = (bs = bits) => {
     const st = initial(bs); setState(st); setSteps([]); setMeasured(null); setShots({});
     setEquation(`|${bs.join('')}⟩ → state vector: index ${parseInt(bs.join(''), 2)} amplitude = 1`);
-    setMatrix([]); say(`Convert ayindi: bits ${bs.join('')} → qubits |${bs.join('')}⟩. ${2 ** bs.length} amplitudes (2^${bs.length}).`);
+    setMatrix([]); say(`Converted bits ${bs.join('')} to qubits |${bs.join('')}⟩ with ${2 ** bs.length} amplitudes (2^${bs.length}).`);
   };
   const pushStep = (st: C[], step: Step, eq: string, mat: C[][] | null, msg: string) => {
     setState(st); setSteps(s => [...s, step]); setMeasured(null); setEquation(eq);
@@ -189,19 +215,19 @@ export function QuantumLab() {
     say(msg); checkChallenges(st, n);
   };
   const gate = (g: string) => { if (!state) return; const d = GATES[g];
-    pushStep(applyMatrix(state, d.m, selected, n), { label: `${g} q${selected}`, gate: g, q: selected }, `${d.eq}   on q${selected}`, d.m, `${g} gate q${selected}: ${d.te}`); };
+    pushStep(applyMatrix(state, d.m, selected, n), { label: `${g} q${selected}`, gate: g, q: selected }, `${d.eq}   on q${selected}`, d.m, `${g} gate q${selected}: ${d.desc}`); };
   const rot = (axis: string) => { if (!state) return; const d = rotGate(axis, angle);
-    pushStep(applyMatrix(state, d.m, selected, n), { label: `${axis}(${angle}°) q${selected}`, gate: axis, q: selected, deg: angle }, `${d.eq}   on q${selected}`, d.m, `${axis}(${angle}°) q${selected}: ${d.te}`); };
+    pushStep(applyMatrix(state, d.m, selected, n), { label: `${axis}(${angle}°) q${selected}`, gate: axis, q: selected, deg: angle }, `${d.eq}   on q${selected}`, d.m, `${axis}(${angle}°) q${selected}: ${d.desc}`); };
   const two = (kind: string) => {
     if (!state) return;
-    if (control === target) { say('Control, target veru veru qubits undali mawa.'); return; }
+    if (control === target) { say('Control and target must be different qubits.'); return; }
     const eqs: Record<string, string> = {
-      CNOT: `CNOT q${control}→q${target}: |10⟩↔|11⟩ (control=1 ayithe target flip)`,
+      CNOT: `CNOT q${control}→q${target}: |10⟩↔|11⟩ (flips the target when control = 1)`,
       CZ: `CZ q${control},q${target}: |11⟩ → −|11⟩ (phase entanglement)`,
       SWAP: `SWAP q${control}↔q${target}: qubit states exchange`,
     };
     pushStep(applyTwo(state, kind, control, target, n), { label: `${kind} q${control}→q${target}`, gate: kind, a: control, b: target }, eqs[kind], null,
-      `${kind} apply chesam. ${kind === 'CNOT' ? 'Mundu H(control) unte Bell state vastundi.' : ''}`);
+      `${kind} applied. ${kind === 'CNOT' ? 'Apply H to the control first to create a Bell state.' : ''}`);
   };
   const applyStepTo = (st: C[], s: Step, nn: number) =>
     s.gate === 'CNOT' || s.gate === 'CZ' || s.gate === 'SWAP' ? applyTwo(st, s.gate, s.a!, s.b!, nn)
@@ -210,20 +236,20 @@ export function QuantumLab() {
     if (!steps.length) return;
     const rest = steps.slice(0, -1);
     setState(rest.reduce((st, s) => applyStepTo(st, s, n), initial(bits)));
-    setSteps(rest); setMeasured(null); say('Last gate undo chesam.');
+    setSteps(rest); setMeasured(null); say('Undid the last gate.');
   };
   const replay = async () => {
     if (replaying || !steps.length) return; setReplaying(true);
-    let st = initial(bits); setState(st); say('▶ Replay: step-by-step animation start…');
+    let st = initial(bits); setState(st); say('▶ Replay started: step-by-step animation…');
     for (const s of steps) { await new Promise(r => setTimeout(r, 900)); st = applyStepTo(st, s, n); setState(st); setEquation(s.label); }
-    setReplaying(false); say('Replay complete. Final state ide.');
+    setReplaying(false); say('Replay complete. This is the final state.');
   };
   const preset = (name: string) => {
     const conf: Record<string, { bs: number[]; seq: Step[]; note: string }> = {
       bell: { bs: [0, 0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'CNOT q0→q1', gate: 'CNOT', a: 0, b: 1 }], note: 'Bell state |Φ+⟩ = (|00⟩+|11⟩)/√2 — full entanglement.' },
       ghz: { bs: [0, 0, 0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'CNOT q0→q1', gate: 'CNOT', a: 0, b: 1 }, { label: 'CNOT q0→q2', gate: 'CNOT', a: 0, b: 2 }], note: 'GHZ state (|000⟩+|111⟩)/√2 — 3-qubit entanglement.' },
-      interf: { bs: [0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'Z q0', gate: 'Z', q: 0 }, { label: 'H q0', gate: 'H', q: 0 }], note: 'Interference: H→Z→H = |1⟩. Phase probability ni marchindi!' },
-      phase: { bs: [0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'S q0', gate: 'S', q: 0 }], note: 'Phase state (|0⟩+i|1⟩)/√2 — Bloch arrow y-axis meeda.' },
+      interf: { bs: [0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'Z q0', gate: 'Z', q: 0 }, { label: 'H q0', gate: 'H', q: 0 }], note: 'Interference: H→Z→H = |1⟩. Phase changed the outcome!' },
+      phase: { bs: [0], seq: [{ label: 'H q0', gate: 'H', q: 0 }, { label: 'S q0', gate: 'S', q: 0 }], note: 'Phase state (|0⟩+i|1⟩)/√2 — the Bloch vector lies on the y axis.' },
     };
     const p = conf[name]; setBits(p.bs); setSelected(0); setControl(0); setTarget(1);
     const st = p.seq.reduce((s, step) => applyStepTo(s, step, p.bs.length), initial(p.bs));
@@ -239,20 +265,20 @@ export function QuantumLab() {
       const idx = parseInt(last, 2);
       setState(state.map((_, i) => c(i === idx ? 1 : 0)));
       setEquation(`Born rule: P(|${last}⟩)=|α|²=${fmt(probs[idx])} → result |${last}⟩, collapse.`);
-      say(`Measure: |${last}⟩ vachindi. Superposition collapse ayindi.`);
-    } else say(`${times} shots sampling (collapse ledu). Histogram theory tho compare chei.`);
+      say(`Measurement result: |${last}⟩. The superposition has collapsed.`);
+    } else say(`${times} shots sampled without collapse. Compare the histogram with theory.`);
   };
-  const reset = () => { setState(null); setSteps([]); setMeasured(null); setShots({}); setEquation('Classical bits: b ∈ {0,1}'); setMatrix([]); say('Reset ayindi.'); };
+  const reset = () => { setState(null); setSteps([]); setMeasured(null); setShots({}); setEquation('Classical bits: b ∈ {0,1}'); setMatrix([]); say('Lab reset.'); };
   const totalShots = Object.values(shots).reduce((a, b) => a + b, 0);
 
   return (
     <main style={{ maxWidth: 1240, margin: '0 auto', padding: '28px 16px 64px', fontFamily: 'system-ui,sans-serif', color: '#1e1b4b', background: 'linear-gradient(180deg,#eef2ff,#fff7ed)' }}>
       <h1 style={{ fontSize: 'clamp(30px,6vw,54px)', margin: '8px 0' }}>⚛️ Quantum Lab <span style={{ fontSize: 16, background: '#7c3aed', color: '#fff', borderRadius: 999, padding: '4px 12px', verticalAlign: 'middle' }}>ADVANCED</span></h1>
-      <p style={{ fontSize: 17, maxWidth: 860 }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — anni live equations tho. <b>{xp} XP</b> 🏆</p>
-      <p style={{ opacity: .8 }}>Exact state-vector simulation (not real hardware). Bits create chei → qubits ga convert chei → gates tho experiment chei.</p>
+      <p style={{ fontSize: 17, maxWidth: 860 }}>Full scientific 3D representation: Bloch spheres (θ, φ, purity), circuit diagram, amplitudes + phases, density matrix, entanglement entropy, interference — with live equations at every step. <b>{xp} XP</b> 🏆</p>
+      <p style={{ opacity: .8 }}>Exact state-vector simulation (not real hardware). Create bits → convert them to qubits → experiment with quantum gates.</p>
 
       <section style={{ ...card, marginTop: 18 }}>
-        <h2>1️⃣ Bits create chei (1–3) leda Preset experiment</h2>
+        <h2>1️⃣ Create Bits (1–3) or Choose a Preset Experiment</h2>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
           {bits.map((b, i) => (
             <button key={i} disabled={!!state} onClick={() => setBits(bits.map((x, j) => j === i ? 1 - x : x))}
@@ -311,7 +337,7 @@ export function QuantumLab() {
                     <text x={x} y={n * 56 + 24} textAnchor="middle" fontSize={11} fill="#6d28d9">{s.label}</text>
                   </g>);
               })}
-              {steps.length === 0 && <text x={90} y={40} fill="#6d28d9">Gate apply chesthe circuit ikkada build avutundi…</text>}
+              {steps.length === 0 && <text x={90} y={40} fill="#6d28d9">Apply a gate and the circuit will build here…</text>}
             </svg>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -322,7 +348,7 @@ export function QuantumLab() {
 
         <section style={{ ...card, marginTop: 18 }}>
           <h2>3️⃣ 3D Bloch Spheres — Scientific View</h2>
-          <p>Orange ring = equator (superposition), blue arc = phase φ, dashed lines = x/y/z axes. <b>Arrow short ayithe qubit entangled/mixed</b> (|r| &lt; 1).</p>
+          <p>Orange ring = equator (superposition), blue arc = phase φ, dashed lines = x/y/z axes. <b>A shorter arrow means the qubit is entangled or mixed</b> (|r| &lt; 1).</p>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
             {reds.map((r, i) => <BlochCanvas key={i} vec={r.vec} label={`Qubit ${i}${selected === i ? ' ★' : ''}`}
               sub={`r=(${r.vec.map(v => fmt(v, 2)).join(',')}) |r|=${fmt(r.len, 2)} θ=${fmt(r.theta, 0)}° φ=${fmt(r.phi, 0)}°`} />)}
@@ -342,7 +368,7 @@ export function QuantumLab() {
                 </tr>))}</tbody>
             </table>
           </div>
-          <p style={{ fontSize: 14 }}>Entropy 0 = pure/separate qubit. Entropy 1 = maximally entangled (Bell/GHZ lo prathi qubit).</p>
+          <p style={{ fontSize: 14 }}>Entropy 0 = pure/separate qubit. Entropy 1 = maximally entangled (each qubit in a Bell/GHZ state).</p>
         </section>
 
         <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 18, marginTop: 18 }}>
@@ -416,15 +442,15 @@ export function QuantumLab() {
               </tbody>
             </table>
           </div>
-          <p style={{ fontSize: 14 }}>Green = positive amplitude, red = negative. Opposite signs cancel — ade <b>quantum interference</b>. Density matrix ρ = |ψ⟩⟨ψ| lo ρᵢⱼ = αᵢ·αⱼ* (diagonal = probabilities paina).</p>
+          <p style={{ fontSize: 14 }}>Green = positive amplitude, red = negative. Opposite signs cancel — this is <b>quantum interference</b>. In the density matrix ρ = |ψ⟩⟨ψ|, ρᵢⱼ = αᵢ·αⱼ* (the diagonal gives the probabilities above).</p>
         </section>
       </>}
 
       <section style={{ ...card, marginTop: 18 }}>
         <h2>🏆 Challenges ({xp} XP)</h2>
         <ul style={{ lineHeight: 2 }}>
-          <li>{done.super ? '✅' : '⬜'} Superposition create chei (H gate) — 10 XP</li>
-          <li>{done.phase ? '✅' : '⬜'} Negative amplitude / interference chupinchu — 15 XP</li>
+          <li>{done.super ? '✅' : '⬜'} Create a superposition (H gate) — 10 XP</li>
+          <li>{done.phase ? '✅' : '⬜'} Demonstrate negative amplitude / interference — 15 XP</li>
           <li>{done.bell ? '✅' : '⬜'} Bell state entanglement — 25 XP</li>
           <li>{done.ghz ? '✅' : '⬜'} GHZ 3-qubit entanglement — 40 XP</li>
         </ul>
