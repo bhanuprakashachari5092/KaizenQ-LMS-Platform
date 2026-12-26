@@ -368,47 +368,78 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
   const isCourse = box.placeholder === '{{Course_Name}}';
   const isName = box.placeholder === '{{Full_Name}}';
   const isCertId = box.placeholder === '{{Cert_ID}}';
+  const isDate = box.placeholder === '{{Date}}';
   const centerX = centerOnPage ? page.getWidth() / 2 : x + w / 2;
+  let yBoost = 0;
   if (isCertId) {
-    // Round 3 (Manoj 18:43 screenshot): the value-line cover whited out
-    // "CERTIFICATE ID" leaving only "CE". Cover ONLY the placeholder
-    // glyph span, lowered for brace descenders; the label is redrawn
-    // below after the value, so it is fully visible either way.
-    const coverW = Math.min(w, phW * 1.35 + 8);
-    const coverH = size * 1.8;
-    // Cap the cover top strictly below the label line (ry + rh is the
-    // boundary between label and value lines) so the original
-    // "CERTIFICATE ID" label is never touched — round 4: redrawing the
-    // label over the intact original doubled it (Manoj 19:08 screenshot).
-    const coverTop = ry + rh - 1;
-    page.drawRectangle({
-      x: clamp(centerX - coverW / 2, x, x + w - coverW),
-      y: coverTop - coverH,
-      width: coverW, height: coverH, color: box.cover,
+    // Round 5 (Manoj 19:18 screenshot): label missing entirely, only the
+    // ID and a small mark top-left — the placeholder box overlaps the
+    // label, so any partial cover eats it. Cover the full cert-box
+    // interior (white) and redraw BOTH lines centred: "CERTIFICATE ID"
+    // once above the ID. Interior only, so the box border survives.
+    const coverW = clamp(phW * 2.5, 88, 128);
+    const coverH = clamp(size * 2.6, 24, 31);
+    const coverX = clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4);
+    const coverY = ry + rh / 2 - coverH / 2 + size * 0.15;
+    page.drawRectangle({ x: coverX, y: coverY, width: coverW, height: coverH, color: rgb(1, 1, 1) });
+    const label = 'CERTIFICATE ID';
+    const labelSize = 7;
+    const idSize = clamp(size, 9, 11.5);
+    page.drawText(label, {
+      x: centerX - fonts.bold.widthOfTextAtSize(label, labelSize) / 2,
+      y: coverY + coverH - 10, size: labelSize, font: fonts.bold, color: rgb(0.25, 0.3, 0.38),
     });
+    if (text) {
+      page.drawText(text, {
+        x: centerX - fonts.bold.widthOfTextAtSize(text, idSize) / 2,
+        y: coverY + 6, size: idSize, font: fonts.bold, color: box.color,
+      });
+    }
+    return;
+  } else if (isDate) {
+    // Round 5: date was small, left-ish and sitting ON its line. Cover
+    // the date area (white), redraw the line full width, and draw the
+    // date bigger, centred under the label, above the line (below).
+    size = clamp(size * 1.3, 10.5, 12);
+    const coverW = Math.max(w * 1.25, 124);
+    const coverH = size * 2.3;
+    const coverY = ry - size * 0.75;
+    page.drawRectangle({
+      x: clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4),
+      y: coverY, width: coverW, height: coverH, color: rgb(1, 1, 1),
+    });
+    box._dateLine = { width: coverW * 1.08, y: ry - size * 0.5 };
+    yBoost = size * 0.15;
   } else if (lineCount > 1) {
     // White cover of the value line only — never the label line above it.
     page.drawRectangle({ x: x + 1, y: ry + 0.5, width: w - 2, height: rh - 1, color: box.cover });
   } else if (isCourse) {
-    // Round 4 (Manoj 19:08 screenshot): the wide/tall flat cover showed
-    // as a lighter rectangle inside the blue bar. Cover ONLY the
-    // placeholder glyph span, with horizontal strips matching the bar's
-    // vertical gradient (sampled from Manoj's screenshot: top
-    // ~(210,231,248) to bottom ~(220,239,254)), so no rectangle edge
-    // is visible. Ignore any detected shape fill here — its flat
-    // average is what mismatched the bar.
-    const coverW = Math.min(page.getWidth() * 0.6, phW * 1.18 + 10);
-    const coverH = rh + size * 0.45;
-    const coverY = ry - size * 0.45;
-    const coverX = clamp(centerX - coverW / 2, 4, page.getWidth() - coverW - 4);
-    const strips = 14;
-    for (let i = 0; i < strips; i += 1) {
-      const t = i / (strips - 1); // 0 at bottom strip, 1 at top strip
-      page.drawRectangle({
-        x: coverX, y: coverY + (coverH * i) / strips,
-        width: coverW, height: coverH / strips + 0.6,
-        color: rgb(0.863 - 0.04 * t, 0.937 - 0.031 * t, 0.996 - 0.024 * t),
-      });
+    // Round 5 (Manoj 19:18 screenshot): even the glyph-span gradient
+    // cover showed as a lighter rectangle behind the course text.
+    // Repaint the FULL bar interior width (inset from the slanted ends)
+    // as a 2D gradient grid matching the bar: very light at the centre,
+    // deeper blue toward both ends, slightly darker at the bottom.
+    // With no cover edge inside the bar, no rectangle can show.
+    const coverW = page.getWidth() * 0.6;
+    const coverH = rh + size * 0.35;
+    const coverY = ry - size * 0.18;
+    const coverX = centerX - coverW / 2;
+    const cols = 48;
+    const rows = 10;
+    for (let i = 0; i < cols; i += 1) {
+      const u = Math.abs((i + 0.5) / cols - 0.5) * 2; // 0 centre, 1 ends
+      for (let j = 0; j < rows; j += 1) {
+        const t = j / (rows - 1); // 0 bottom, 1 top
+        page.drawRectangle({
+          x: coverX + (coverW * i) / cols, y: coverY + (coverH * j) / rows,
+          width: coverW / cols + 0.6, height: coverH / rows + 0.6,
+          color: rgb(
+            0.88 - 0.2 * u * u - 0.015 * (1 - t),
+            0.94 - 0.11 * u * u - 0.01 * (1 - t),
+            0.99 - 0.03 * u * u
+          ),
+        });
+      }
     }
   } else if (isName) {
     // Round 3: placeholder glyphs sit LOWER than the line slice — the
@@ -446,21 +477,32 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
   const lineH = size * 1.15;
   const cap = size * 0.72;
   // Vertically centred in the placeholder line slice.
-  let cursorY = ry + rh / 2 - cap / 2 + ((lines.length - 1) * lineH) / 2;
+  let cursorY = ry + rh / 2 - cap / 2 + ((lines.length - 1) * lineH) / 2 + yBoost;
   for (const line of lines) {
     const tw = font.widthOfTextAtSize(line, size);
     page.drawText(line, { x: centerX - tw / 2, y: cursorY, size, font, color: box.color });
     cursorY -= lineH;
   }
-  if (isName && box._coverW) {
-    // The taller white cover erases the underline segment under the
-    // name; redraw it across the covered width so it joins the
-    // original line on both sides.
-    const lineY = ry - size * 0.28;
+  if (isName) {
+    // Round 5 (Manoj 19:18 screenshot): gap in the middle of the name
+    // line — the segment redrawn only across the cover width did not
+    // join up. Redraw the line across its FULL original width
+    // (~47% of page, centred) so it is continuous end to end, with
+    // the name centred above it.
+    const lineW = page.getWidth() * 0.47;
+    const lineY = ry - size * 0.38;
     page.drawLine({
-      start: { x: centerX - box._coverW / 2, y: lineY },
-      end: { x: centerX + box._coverW / 2, y: lineY },
-      thickness: 1.1, color: rgb(0.1, 0.25, 0.55),
+      start: { x: centerX - lineW / 2, y: lineY },
+      end: { x: centerX + lineW / 2, y: lineY },
+      thickness: 1.2, color: rgb(0.1, 0.25, 0.55),
+    });
+  }
+  if (isDate && box._dateLine) {
+    // Continuous line under the centred date, full label width.
+    page.drawLine({
+      start: { x: centerX - box._dateLine.width / 2, y: box._dateLine.y },
+      end: { x: centerX + box._dateLine.width / 2, y: box._dateLine.y },
+      thickness: 1, color: rgb(0.35, 0.4, 0.48),
     });
   }
 
