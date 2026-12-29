@@ -2,6 +2,9 @@ import { toast } from 'sonner';
 import { studentService, type StudentUser } from './studentService';
 import { collection, doc, getDocs, limit, orderBy, query, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { effectiveStreak, kolkataDateKey, recordStreakActivity, type StreakState } from './streak';
+
+export type { StreakState };
 
 // ================= TYPES & INTERFACES =================
 
@@ -42,13 +45,6 @@ export interface AchievementStats {
   discussionsStarted: number;
   repliesPosted: number;
   practiceTimeSeconds: number;
-}
-
-export interface StreakState {
-  dailyStreak: number;
-  weeklyStreak: number;
-  longestStreak: number;
-  lastActiveDate: string; // YYYY-MM-DD
 }
 
 export interface LeaderboardEntry {
@@ -578,6 +574,8 @@ export class AchievementService {
   }
 
   incrementStat(statName: keyof AchievementStats, amount = 1, userId = 'default_student'): AchievementStats {
+    // Quiz/assignment/practice activity also counts toward the daily streak.
+    try { this.checkAndUpdateStreak(userId); } catch {}
     const stats = this.getStats(userId);
     stats[statName] = (stats[statName] || 0) + amount;
     localStorage.setItem(`${this.statsKeyPrefix}${userId}`, JSON.stringify(stats));
@@ -604,51 +602,36 @@ export class AchievementService {
     }
   }
 
-  getStreaks(userId = 'default_student'): StreakState {
+  private getStoredStreaks(userId = 'default_student'): Partial<StreakState> {
     const data = localStorage.getItem(`${this.streakKeyPrefix}${userId}`);
     if (data) {
       try {
         return JSON.parse(data);
       } catch (e) {}
     }
-    return { dailyStreak: 0, weeklyStreak: 0, longestStreak: 0, lastActiveDate: '' };
+    return {};
+  }
+
+  /** Displayed streak: 0 after a missed day, even before next activity. */
+  getStreaks(userId = 'default_student'): StreakState {
+    return effectiveStreak(this.getStoredStreaks(userId), kolkataDateKey());
   }
 
   checkAndUpdateStreak(userId = 'default_student'): StreakState {
-    const state = this.getStreaks(userId);
-    // Local calendar date (UTC date broke streaks for IST evenings).
-    const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-    const todayStr = localDate(new Date());
+    const { state, firstToday, continued } = recordStreakActivity(
+      this.getStoredStreaks(userId),
+      kolkataDateKey(),
+    );
+    if (!firstToday) return state; // Already active today (IST).
 
-    if (state.lastActiveDate === todayStr) {
-      return state; // Already active today
-    }
-
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = localDate(yesterday);
-
-    if (state.lastActiveDate === yesterdayStr) {
-      state.dailyStreak += 1;
-      if (state.dailyStreak % 7 === 0) {
-        state.weeklyStreak += 1;
-      }
-      if (state.dailyStreak > state.longestStreak) {
-        state.longestStreak = state.dailyStreak;
-      }
+    localStorage.setItem(`${this.streakKeyPrefix}${userId}`, JSON.stringify(state));
+    if (continued) {
       toast.success(`🔥 Learning Streak active! Day ${state.dailyStreak} in a row.`);
-      
-      const xpService = new XPService();
-      xpService.addXP(XP_CONFIG.DAILY_LEARNING, 'Daily Streak Active', userId);
     } else {
-      // Streak reset to 1
-      state.dailyStreak = 1;
       toast.info('⏰ Welcome back! A new daily learning streak has started.');
     }
-
-    state.lastActiveDate = todayStr;
-    localStorage.setItem(`${this.streakKeyPrefix}${userId}`, JSON.stringify(state));
-
+    const xpService = new XPService();
+    xpService.addXP(XP_CONFIG.DAILY_LEARNING, 'Daily Streak Active', userId);
     return state;
   }
 }

@@ -142,6 +142,21 @@ export const Dashboard: React.FC = () => {
 
   const activeUserId = user?.uid || 'default_student';
 
+  // Daily streak: opening the dashboard (login activity) counts for today
+  // (Asia/Kolkata). Previously only claiming a completed unit updated the
+  // streak, so it stayed 0/stale for most learners.
+  const [streakDays, setStreakDays] = useState(0);
+  useEffect(() => {
+    try {
+      const svc = new AchievementService();
+      setStreakDays(
+        activeUserId !== 'default_student'
+          ? svc.checkAndUpdateStreak(activeUserId).dailyStreak
+          : svc.getStreaks(activeUserId).dailyStreak,
+      );
+    } catch {}
+  }, [activeUserId]);
+
   // Real-time Course & Platform Active Time Tracker
   useCourseTimeTracker();
   const [realtimeSec, setRealtimeSec] = useState<number>(() => courseTimeService.getTotalActiveSeconds(activeUserId));
@@ -874,7 +889,6 @@ export const Dashboard: React.FC = () => {
 
 
   const totalXP = courseService.getUserXPPoints(activeUserId);
-  const streakDays = new AchievementService().getStreaks(activeUserId).dailyStreak || 0;
   // Overall = average over enrolled courses, counting server/enrollment
   // progress too (coursesProgress alone is 0 on a fresh device).
   const overallProgress = enrolledCourses.length
