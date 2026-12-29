@@ -10,6 +10,9 @@ import {
 } from '@/services/aiInterviewer';
 import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 import { requestMediaWithFallback } from '@/services/mediaPermissions';
+import {
+  appendTranscript, conversationReply, detectConversationIntent, recognitionErrorMessage,
+} from '@/services/ananyaConversation';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
 // tiles, bottom control bar, captions, side panel), original KaizenQ
@@ -82,7 +85,7 @@ export function splitSentences(text: string): string[] {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 let speakGeneration = 0;
-function speakBrowser(text: string, onDone?: () => void, preferredURI?: string) {
+function speakBrowser(text: string, onDone?: () => void, preferredURI?: string, rateScale = 1) {
   const generation = ++speakGeneration;
   if (!('speechSynthesis' in window)) { onDone?.(); return; }
   const synth = window.speechSynthesis;
@@ -106,7 +109,7 @@ function speakBrowser(text: string, onDone?: () => void, preferredURI?: string) 
       } else {
         utter.lang = 'en-IN';
       }
-      utter.rate = ANANYA_RATE;
+      utter.rate = Math.max(0.6, ANANYA_RATE * rateScale);
       utter.pitch = isFemale ? ANANYA_PITCH_FEMALE : ANANYA_PITCH_FALLBACK;
       utter.volume = 1;
       const advance = () => {
@@ -128,16 +131,16 @@ function speakBrowser(text: string, onDone?: () => void, preferredURI?: string) 
 // Ananya voice order: Azure Neural Indian female (human-like, via Render
 // proxy, key never in frontend) first; free browser female voice fallback
 // when Azure is not configured / quota over / offline.
-function speak(text: string, onDone?: () => void, preferredURI?: string) {
+function speak(text: string, onDone?: () => void, preferredURI?: string, rateScale = 1) {
   const generation = ++speakGeneration;
   stopAzureSpeak();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  tryAzureSpeak(text).then((played) => {
+  tryAzureSpeak(rateScale < 0.9 ? '' : text).then((played) => { // slower request uses browser voice so rate can change
     if (generation !== speakGeneration) return;
     if (played) { onDone?.(); return; }
-    speakBrowser(text, onDone, preferredURI);
+    speakBrowser(text, onDone, preferredURI, rateScale);
   }).catch(() => {
-    if (generation === speakGeneration) speakBrowser(text, onDone, preferredURI);
+    if (generation === speakGeneration) speakBrowser(text, onDone, preferredURI, rateScale);
   });
 }
 function stopSpeaking() {
@@ -265,6 +268,8 @@ export const AiInterviewerPage: React.FC = () => {
   const engineRef = useRef<AdaptiveEngine | null>(null);
   const [adaptiveNote, setAdaptiveNote] = useState('');
   const [voiceNote, setVoiceNote] = useState('');
+  const [heardText, setHeardText] = useState('');
+  const [speechRateScale, setSpeechRateScale] = useState(1);
   const [deviceVoices, setDeviceVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>(() => {
     try { return localStorage.getItem('kaizenq-ananya-voice') || ''; } catch { return ''; }
@@ -289,6 +294,17 @@ export const AiInterviewerPage: React.FC = () => {
   const [sharing, setSharing] = useState(false);
   const [shareNote, setShareNote] = useState('');
   const recognitionRef = useRef<Recognition | null>(null);
+  const autoListenRef = useRef(false);
+  const listeningRef = useRef(false);
+  const speakingRef = useRef(false);
+  const fatalVoiceRef = useRef(false);
+  const restartCountRef = useRef(0);
+  const restartTimerRef = useRef<number | null>(null);
+  const micSuspendedRef = useRef(false);
+  const startListeningRef = useRef<() => void>(() => undefined);
+  const answerRef = useRef('');
+  const voiceOnRef = useRef(true);
+  const rateScaleRef = useRef(1);
   const answerBaseRef = useRef('');
   const streamRef = useRef<MediaStream | null>(null);
   const requestOneRef = useRef<(kind: 'video' | 'audio') => Promise<boolean>>(async () => false);
@@ -301,6 +317,9 @@ export const AiInterviewerPage: React.FC = () => {
   const warningRef = useRef<{ reason: string; secondsLeft: number } | null>(null);
   const stageRef = useRef<Stage>('lobby');
   stageRef.current = stage;
+  answerRef.current = answer;
+  voiceOnRef.current = voiceOn;
+  rateScaleRef.current = speechRateScale;
   warningRef.current = warning;
 
   const parsedProfile = useMemo(() => extractResumeProfile(resumeText), [resumeText]);
@@ -329,9 +348,24 @@ export const AiInterviewerPage: React.FC = () => {
     && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
   const say = useCallback((text: string, state: typeof aiState = 'asking') => {
+    // Never listen while Ananya speaks (avoids hearing her own voice).
+    try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+    listeningRef.current = false;
+    setListening(false);
     setAiState(state);
     setAiSpeaking(true);
-    speak(text, () => { setAiSpeaking(false); setAiState('listening'); }, selectedVoiceRef.current || undefined);
+    speakingRef.current = true;
+    speak(text, () => {
+      speakingRef.current = false;
+      setAiSpeaking(false);
+      setAiState('listening');
+      // Normal conversation: after Ananya finishes, listen again so the
+      // candidate can just speak (hello / repeat / answer) without hunting
+      // for a button. First tap on Join/Talk gives the browser gesture.
+      if (stageRef.current === 'interview' && voiceOnRef.current && autoListenRef.current && !fatalVoiceRef.current) {
+        window.setTimeout(() => startListeningRef.current(), 350);
+      }
+    }, selectedVoiceRef.current || undefined, rateScaleRef.current);
   }, []);
   const askCurrent = useCallback((qs: InterviewQuestion[], i: number, voice: boolean) => {
     if (voice && qs[i]) say(`Question ${i + 1}. ${qs[i].question}`);
@@ -652,6 +686,9 @@ export const AiInterviewerPage: React.FC = () => {
     setWarning(null);
     setIncomplete('');
     setStage('interview');
+    stageRef.current = 'interview';
+    autoListenRef.current = voiceOn;
+    fatalVoiceRef.current = false;
     followUpsDoneRef.current = new Set();
     // ML + RL adaptive engine (contextual bandit). Q-values persist locally.
     let savedQ = {};
@@ -669,7 +706,9 @@ export const AiInterviewerPage: React.FC = () => {
   };
 
   const endInterview = () => {
+    autoListenRef.current = false;
     stopSpeaking();
+    speakingRef.current = false;
     setAiSpeaking(false);
     recognitionRef.current?.stop();
     setListening(false);
@@ -680,9 +719,13 @@ export const AiInterviewerPage: React.FC = () => {
   const submitAnswer = () => {
     if (!current || submitting) return;
     setSubmitting(true);
+    autoListenRef.current = false;
     stopSpeaking();
-    recognitionRef.current?.stop();
+    speakingRef.current = false;
+    try { recognitionRef.current?.stop(); } catch { /* noop */ }
+    listeningRef.current = false;
     setListening(false);
+    setHeardText('');
     setAiState('thinking');
     const result = scoreAnswer(current, answer);
     // Realistic follow-up: one gentle follow-up when a key point is missing.
@@ -712,12 +755,14 @@ export const AiInterviewerPage: React.FC = () => {
         setIndex(index + 1);
         setAnswer('');
         setShowExplain(false);
+        autoListenRef.current = voiceOn;
         if (voiceOn) {
           say(`Thank you, that is helpful. Just to understand a little better — ${missingPoint.toLowerCase()}. Could you explain that with a simple example?`, 'feedback');
         }
         return;
       }
       if (index + 1 >= questions.length) {
+        autoListenRef.current = false;
         if (voiceOn) {
           say('Thank you, that was my last question. You did well to complete the interview. Please take a look at your result and the topics to improve. All the best for your preparation.', 'closing');
         }
@@ -747,6 +792,7 @@ export const AiInterviewerPage: React.FC = () => {
         setIndex(next);
         setAnswer('');
         setShowExplain(false);
+        autoListenRef.current = voiceOn;
         if (voiceOn) {
           say(
             `${result.score >= 7 ? 'That is a clear answer, thank you.' : result.score >= 4 ? 'Thank you, that gives me a good picture.' : 'Thank you. Let us move to the next one.'} ${ordered[next].question}`,
@@ -758,44 +804,144 @@ export const AiInterviewerPage: React.FC = () => {
     }, 900); // brief thinking pause, like a real interviewer
   };
 
-  const toggleListening = () => {
-    if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
+  // Android Chrome: holding a getUserMedia audio track can make
+  // SpeechRecognition fail with audio-capture. Release the mic track while
+  // listening; restore it when listening fully stops.
+  const suspendMicTrack = () => {
+    const tracks = streamRef.current?.getAudioTracks() || [];
+    if (tracks.length) {
+      tracks.forEach((t) => { t.stop(); streamRef.current?.removeTrack(t); });
+      micSuspendedRef.current = true;
     }
+  };
+  const restoreMicTrack = () => {
+    if (!micSuspendedRef.current) return;
+    micSuspendedRef.current = false;
+    void requestMedia(false, true);
+  };
+
+  const handleConversation = (intent: NonNullable<ReturnType<typeof detectConversationIntent>>) => {
+    setHeardText('');
+    if (intent === 'explain' || intent === 'dont-understand') setShowExplain(true);
+    if (intent === 'slower') { setSpeechRateScale(0.78); rateScaleRef.current = 0.78; }
+    const reply = conversationReply(intent, {
+      question: current?.question, explain: current?.explain, hint: current?.hint,
+      questionNumber: index + 1, totalQuestions: questions.length,
+    });
+    setVoiceNote(`Ananya: ${reply}`);
+    autoListenRef.current = voiceOnRef.current;
+    if (voiceOnRef.current) say(reply, 'feedback');
+  };
+
+  const startListening = () => {
+    if (listeningRef.current || speakingRef.current) return;
+    if (stageRef.current !== 'interview') return;
     const rec = getRecognition();
     if (!rec) {
+      fatalVoiceRef.current = true;
       setVoiceNote('Voice typing is not supported in this browser. Please type your answer. Chrome on phone works best.');
       return;
     }
     stopSpeaking();
+    speakingRef.current = false;
     setAiSpeaking(false);
+    suspendMicTrack();
     rec.lang = 'en-IN';
     rec.interimResults = true;
     rec.continuous = true;
-    answerBaseRef.current = answer ? `${answer.trim()} ` : '';
+    (rec as any).maxAlternatives = 1;
     rec.onresult = (e: any) => {
-      let transcript = '';
-      for (let i = 0; i < e.results.length; i++) transcript += e.results[i][0].transcript;
-      setAnswer(answerBaseRef.current + transcript);
+      restartCountRef.current = 0;
+      let interim = '';
+      for (let i = e.resultIndex || 0; i < e.results.length; i++) {
+        const result = e.results[i];
+        const transcript = (result[0]?.transcript || '').trim();
+        if (!transcript) continue;
+        if (!result.isFinal) { interim += `${transcript} `; continue; }
+        // Normal conversation first: short chat is answered by Ananya and
+        // never put into the scored answer box.
+        const intent = detectConversationIntent(transcript);
+        const answerSoFar = answerRef.current.trim();
+        if (intent && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
+          try { rec.stop(); } catch { /* noop */ }
+          listeningRef.current = false;
+          setListening(false);
+          if (!answerSoFar || detectConversationIntent(answerSoFar)) {
+            setAnswer(''); answerRef.current = '';
+          }
+          handleConversation(intent);
+          return;
+        }
+        const next = appendTranscript(answerRef.current, transcript);
+        answerRef.current = next;
+        setAnswer(next);
+        setHeardText('');
+      }
+      if (interim.trim()) setHeardText(interim.trim());
     };
     rec.onerror = (e: any) => {
+      const { message, fatal } = recognitionErrorMessage(e?.error || '');
+      listeningRef.current = false;
       setListening(false);
-      setVoiceNote(e?.error === 'not-allowed'
-        ? 'Microphone permission was blocked. Allow mic in browser settings, or type your answer.'
-        : 'Voice typing stopped. You can type or tap the mic again.');
+      setHeardText('');
+      if (fatal) { fatalVoiceRef.current = true; autoListenRef.current = false; restoreMicTrack(); }
+      setVoiceNote(message);
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      listeningRef.current = false;
+      setListening(false);
+      // Android Chrome ends recognition after a pause. Restart quietly a
+      // few times so conversation feels continuous, unless Ananya is
+      // speaking, the user stopped, or a fatal error happened.
+      if (autoListenRef.current && !fatalVoiceRef.current && !speakingRef.current
+        && stageRef.current === 'interview' && restartCountRef.current < 6) {
+        restartCountRef.current += 1;
+        if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = window.setTimeout(() => startListeningRef.current(), 500);
+      } else if (!autoListenRef.current) {
+        restoreMicTrack();
+      }
+    };
     recognitionRef.current = rec;
     try {
       rec.start();
+      listeningRef.current = true;
       setListening(true);
       setMicOn(true);
-      setVoiceNote('Listening… speak now. You can edit the text before submitting.');
+      setAiState('listening');
+      setVoiceNote('Listening… speak now. Say “hello Ananya”, “repeat”, “explain”, or just answer. Tap Stop when done, then Submit Answer.');
     } catch {
-      setVoiceNote('Could not start the microphone. Please type your answer.');
+      // InvalidStateError if a previous session is still closing: retry once.
+      window.setTimeout(() => {
+        try {
+          rec.start();
+          listeningRef.current = true;
+          setListening(true);
+          setVoiceNote('Listening… speak now.');
+        } catch {
+          setVoiceNote('Could not start voice. Tap Talk to Ananya again, or type your answer.');
+        }
+      }, 600);
     }
+  };
+  startListeningRef.current = startListening;
+
+  const toggleListening = () => {
+    if (listeningRef.current || listening) {
+      autoListenRef.current = false;
+      if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);
+      try { recognitionRef.current?.stop(); } catch { /* noop */ }
+      listeningRef.current = false;
+      setListening(false);
+      setHeardText('');
+      restoreMicTrack();
+      setVoiceNote('Listening stopped. Edit your answer if needed, then tap Submit Answer. Tap Talk to Ananya to speak again.');
+      return;
+    }
+    autoListenRef.current = true;
+    fatalVoiceRef.current = false;
+    restartCountRef.current = 0;
+    startListening();
   };
 
   const ctrlBtn = 'flex h-12 w-12 touch-manipulation items-center justify-center rounded-full shadow-sm ring-1 ring-slate-200 transition disabled:opacity-50 dark:ring-zinc-700';
@@ -869,7 +1015,7 @@ export const AiInterviewerPage: React.FC = () => {
           <Repeat size={20} />
         </button>
       )}
-      <button onClick={() => { if (voiceOn) { stopSpeaking(); setAiSpeaking(false); } setVoiceOn(!voiceOn); }}
+      <button onClick={() => { if (voiceOn) { autoListenRef.current = false; stopSpeaking(); speakingRef.current = false; setAiSpeaking(false); try { recognitionRef.current?.stop(); } catch { /* noop */ } listeningRef.current = false; setListening(false); } setVoiceOn(!voiceOn); }}
         aria-label={voiceOn ? 'Mute AI voice' : 'Unmute AI voice'}
         className={`${ctrlBtn} ${voiceOn ? ctrlOn : ctrlOff}`}>
         {voiceOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
@@ -1185,14 +1331,16 @@ export const AiInterviewerPage: React.FC = () => {
                 </div>
               )}
               <textarea value={answer} onChange={(e) => setAnswer(e.target.value)} rows={5}
-                placeholder="Type your answer here, or tap Answer by Voice and speak…"
+                placeholder="Type your answer here, or tap Talk to Ananya and speak…"
                 className={inputCls} />
+              {heardText && <p className="rounded-xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 dark:bg-sky-950/50 dark:text-sky-200">Heard: “{heardText}”</p>}
               {voiceNote && <p className="text-sm text-slate-600 dark:text-zinc-400">{voiceNote}</p>}
+              <p className="text-xs text-slate-500 dark:text-zinc-400">You can talk normally: “hello Ananya”, “I am nervous”, “give me a minute”, “repeat”, “explain”, “speak slower”, “thank you”. Chat is not scored — only your submitted answer is.</p>
               <div className="flex flex-wrap gap-2">
                 <button onClick={toggleListening}
-                  className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-white ${listening ? 'bg-red-600' : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-zinc-700 dark:text-white dark:hover:bg-zinc-600'}`}>
+                  className={`flex min-h-11 touch-manipulation items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-sm transition ${listening ? 'animate-pulse bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'}`}>
                   {listening ? <Square size={15} /> : <Mic size={15} />}
-                  {listening ? 'Stop Listening' : 'Answer by Voice'}
+                  {listening ? 'Listening… Stop' : 'Talk to Ananya'}
                 </button>
                 <button onClick={submitAnswer} disabled={submitting || answer.trim().length < 3}
                   className="flex-1 rounded-full bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:opacity-50">
