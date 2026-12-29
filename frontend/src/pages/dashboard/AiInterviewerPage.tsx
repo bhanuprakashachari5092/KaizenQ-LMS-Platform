@@ -68,32 +68,63 @@ function loadVoices(): Promise<SpeechSynthesisVoice[]> {
     window.setTimeout(finish, 2500);
   });
 }
+// Ananya voice tuning: smooth, sweet, professional Indian English.
+// Slightly slow rate + natural female pitch + a gentle pause between
+// sentences so questions are easy to follow, never rushed or robotic.
+export const ANANYA_RATE = 0.92;
+export const ANANYA_PITCH_FEMALE = 1.08;
+export const ANANYA_PITCH_FALLBACK = 1.2;
+export const ANANYA_SENTENCE_PAUSE_MS = 320;
+export function splitSentences(text: string): string[] {
+  const parts = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [text];
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+let speakGeneration = 0;
 function speak(text: string, onDone?: () => void, preferredURI?: string) {
+  const generation = ++speakGeneration;
   if (!('speechSynthesis' in window)) { onDone?.(); return; }
   const synth = window.speechSynthesis;
   synth.cancel();
   synth.resume?.();
   loadVoices().then((voices) => {
-    const utter = new SpeechSynthesisUtterance(text);
     const chosen = pickAnanyaVoice(voices, preferredURI);
-    if (chosen) {
-      utter.voice = chosen;
-      // Lang must match the chosen voice or Chrome may ignore the voice
-      // and fall back to the (male) device default.
-      utter.lang = chosen.lang || 'en-IN';
-    } else {
-      utter.lang = 'en-IN';
-    }
-    utter.rate = 0.95;
     const isFemale = !!chosen && FEMALE_HINT.test(`${chosen.name} ${chosen.voiceURI || ''}`);
-    utter.pitch = isFemale ? 1.05 : 1.25;
-    utter.onend = () => onDone?.();
-    utter.onerror = () => onDone?.();
-    synth.resume?.();
-    synth.speak(utter);
+    const sentences = splitSentences(text);
+    let index = 0;
+    const speakNext = () => {
+      if (generation !== speakGeneration) return; // cancelled / replaced
+      if (index >= sentences.length) { onDone?.(); return; }
+      const utter = new SpeechSynthesisUtterance(sentences[index]);
+      index += 1;
+      if (chosen) {
+        utter.voice = chosen;
+        // Lang must match the chosen voice or Chrome may ignore the voice
+        // and fall back to the (male) device default.
+        utter.lang = chosen.lang || 'en-IN';
+      } else {
+        utter.lang = 'en-IN';
+      }
+      utter.rate = ANANYA_RATE;
+      utter.pitch = isFemale ? ANANYA_PITCH_FEMALE : ANANYA_PITCH_FALLBACK;
+      utter.volume = 1;
+      const advance = () => {
+        if (generation !== speakGeneration) return;
+        if (index < sentences.length) {
+          window.setTimeout(speakNext, ANANYA_SENTENCE_PAUSE_MS);
+        } else {
+          onDone?.();
+        }
+      };
+      utter.onend = advance;
+      utter.onerror = advance;
+      synth.resume?.();
+      synth.speak(utter);
+    };
+    speakNext();
   }).catch(() => onDone?.());
 }
 function stopSpeaking() {
+  speakGeneration += 1; // stop queued sentences too
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 }
 type Recognition = {
@@ -586,9 +617,9 @@ export const AiInterviewerPage: React.FC = () => {
     setAdaptiveNote(profile.skills.length ? `Resume skills found: ${profile.skills.join(', ')}. Adaptive engine on: ML scoring + RL question selection.` : 'No resume skills found — role questions only. Adaptive engine on: ML scoring + RL question selection.');
     if (voiceOn && qs[0]) {
       say(
-        `Hello, I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. Welcome, and please relax. ` +
-        `I have gone through your resume, and I will ask you ${qs.length} questions for the ${ROLES.find((r) => r.id === role)?.label || 'selected'} role, one by one. ` +
-        `Answer in your own simple words, just like a real interview. Shall we begin? ${qs[0].question}`,
+        `Hello, and a very warm welcome. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. ` +
+        `Please relax and be comfortable. I have gone through your resume, and I will ask you ${qs.length} questions for the ${ROLES.find((r) => r.id === role)?.label || 'selected'} role, one by one. ` +
+        `Please answer in your own simple words, just like a real interview. Shall we begin? ${qs[0].question}`,
         'greeting',
       );
     }
@@ -973,7 +1004,7 @@ export const AiInterviewerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => speak(
-                        'Hello, I am Ananya, your KaizenQ interviewer. Let us begin.',
+                        'Hello, and a very warm welcome. I am Ananya, your KaizenQ interviewer. Please relax. Let us begin.',
                         undefined,
                         selectedVoiceURI || undefined,
                       )}
