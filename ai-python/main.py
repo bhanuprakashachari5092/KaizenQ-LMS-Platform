@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Any, Deque, Dict, Literal
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator
 
+from azure_tts import AzureTtsError, azure_configured, azure_voice, synthesize as azure_synthesize
 from coupons import CouponRateLimiter, validate_coupon
 from local_rag import local_rag_answer, local_rag_stats
 from rag_tutor import firestore_db, generate_with_fallback, gemini_client, prewarm, rag_answer, rag_configured, student_context_text, trainer_system_prompt
@@ -153,8 +154,34 @@ def health() -> dict[str, Any]:
         "tutor_auth_required": require_auth(),
         "local_rag": local_rag_stats(),
         "razorpay_configured": bool(RAZORPAY_KEY_SECRET),
+        "azure_tts_configured": azure_configured(),
     }
 
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=600)
+
+
+@app.get("/ai/tts/status")
+def tts_status() -> dict[str, Any]:
+    # No key material here: only whether Ananya premium voice is on.
+    return {"configured": azure_configured(), "voice": azure_voice()}
+
+
+@app.post("/ai/tts")
+async def tts(req: TtsRequest) -> Response:
+    """Azure Neural TTS proxy (key stays in Render env).
+
+    503 when AZURE_SPEECH_KEY is not set, 502 on Azure quota/errors;
+    the frontend falls back to the free browser female voice either way.
+    """
+    try:
+        audio = await azure_synthesize(req.text)
+    except AzureTtsError as e:
+        raise HTTPException(status_code=e.status, detail=e.message) from None
+    return Response(content=audio, media_type="audio/mpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
 
 @app.post("/ai/recommend")
 def recommend_courses(req: RecommendRequest) -> dict[str, Any]:

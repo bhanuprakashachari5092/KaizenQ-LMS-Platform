@@ -8,6 +8,7 @@ import {
   courseForTopic, questionDifficulty, scoreAnswer, summarise,
   type AnswerScore, type InterviewLevel, type InterviewQuestion, type InterviewRole,
 } from '@/services/aiInterviewer';
+import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
 // tiles, bottom control bar, captions, side panel), original KaizenQ
@@ -80,7 +81,7 @@ export function splitSentences(text: string): string[] {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 let speakGeneration = 0;
-function speak(text: string, onDone?: () => void, preferredURI?: string) {
+function speakBrowser(text: string, onDone?: () => void, preferredURI?: string) {
   const generation = ++speakGeneration;
   if (!('speechSynthesis' in window)) { onDone?.(); return; }
   const synth = window.speechSynthesis;
@@ -123,8 +124,24 @@ function speak(text: string, onDone?: () => void, preferredURI?: string) {
     speakNext();
   }).catch(() => onDone?.());
 }
+// Ananya voice order: Azure Neural Indian female (human-like, via Render
+// proxy, key never in frontend) first; free browser female voice fallback
+// when Azure is not configured / quota over / offline.
+function speak(text: string, onDone?: () => void, preferredURI?: string) {
+  const generation = ++speakGeneration;
+  stopAzureSpeak();
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  tryAzureSpeak(text).then((played) => {
+    if (generation !== speakGeneration) return;
+    if (played) { onDone?.(); return; }
+    speakBrowser(text, onDone, preferredURI);
+  }).catch(() => {
+    if (generation === speakGeneration) speakBrowser(text, onDone, preferredURI);
+  });
+}
 function stopSpeaking() {
   speakGeneration += 1; // stop queued sentences too
+  stopAzureSpeak();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 }
 type Recognition = {
@@ -979,7 +996,7 @@ export const AiInterviewerPage: React.FC = () => {
               </label>
               {voiceOn && (
                 <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
-                  <label className={label}>Ananya voice (female, Indian English)</label>
+                  <label className={label}>Ananya voice — Azure Indian female if configured, else device voice below</label>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={selectedVoiceURI}
