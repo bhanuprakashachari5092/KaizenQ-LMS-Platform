@@ -67,7 +67,7 @@ test('page wiring: auto-listen, talk button, mic release, chat not scored', () =
   assert.ok(s.includes('Talk to Ananya'));
   assert.ok(s.includes('autoListenRef'));
   assert.ok(s.includes('suspendMicTrack'));
-  assert.ok(s.includes('detectConversationIntent(transcript)'));
+  assert.ok(s.includes('detectConversationIntent(chatText)'));
   assert.ok(s.includes("rec.lang = 'en-IN'"));
   assert.ok(s.includes('rec.interimResults = true'));
   assert.ok(s.includes('Chat is not scored'));
@@ -107,4 +107,23 @@ test('general chat detection does not steal answers', () => {
   assert.equal(isGeneralChat('what is your name'), true);
   assert.equal(isGeneralChat('tell me about yourself'), true);
   assert.equal(isGeneralChat('My main work was building KaizenQ LMS with React and Firebase'), false);
+});
+
+const { dailyChatReply } = await import('../src/services/ananyaConversation.ts');
+test('daily conversation answered naturally, returns to question', () => {
+  for (const said of ['what is your name','bagunnava','em chestunnav','tinnava','I am tired',
+    'tell me a joke','you are sweet','english radu','job vastunda','can we talk','who made you']) {
+    const r = dailyChatReply(said, ctx, 1);
+    assert.ok(r && r.includes(ctx.question), said);
+  }
+  assert.ok(dailyChatReply('what is your name', ctx, 0).includes('Ananya'));
+  assert.equal(dailyChatReply('My main work was building KaizenQ LMS with React and Firebase for students', ctx, 0), null);
+  assert.notEqual(dailyChatReply('bagunnava', ctx, 0), dailyChatReply('bagunnava', ctx, 1));
+});
+test('page: instant local reply, alternatives, barge-in', () => {
+  const s = fs.readFileSync(new URL('../src/pages/dashboard/AiInterviewerPage.tsx', import.meta.url), 'utf8');
+  assert.ok(s.includes('dailyChatReply(transcript'));
+  assert.ok(s.includes('maxAlternatives = 3'));
+  assert.ok(s.includes('Barge-in'));
+  assert.ok(s.includes('timeoutMs: 3000'));
 });

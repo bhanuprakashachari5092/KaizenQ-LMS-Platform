@@ -11,7 +11,7 @@ import {
 import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 import { requestMediaWithFallback } from '@/services/mediaPermissions';
 import {
-  appendTranscript, conversationReply, detectConversationIntent, recognitionErrorMessage,
+  appendTranscript, conversationReply, dailyChatReply, detectConversationIntent, recognitionErrorMessage,
 } from '@/services/ananyaConversation';
 import { isGeneralChat, tryAnanyaLlmReply, type ChatTurn } from '@/services/ananyaLlm';
 
@@ -828,21 +828,25 @@ export const AiInterviewerPage: React.FC = () => {
     setHeardText('');
     if (intent === 'explain' || intent === 'dont-understand') setShowExplain(true);
     if (intent === 'slower') { setSpeechRateScale(0.78); rateScaleRef.current = 0.78; }
+    const turn = chatHistoryRef.current.length;
     const localReply = intent
       ? conversationReply(intent, {
         question: current?.question, explain: current?.explain, hint: current?.hint,
         questionNumber: index + 1, totalQuestions: questions.length,
       })
-      : `I understand. Let us continue. ${current?.question || ''}`;
+      : dailyChatReply(transcript, { question: current?.question }, turn);
     autoListenRef.current = voiceOnRef.current;
-    setAiState('thinking');
-    setVoiceNote('Ananya is thinking…');
-    // LLM path first (existing free KaizenQ backend); local reply fallback
-    // on timeout/unavailable/unsafe output — never silence.
-    const llmReply = await tryAnanyaLlmReply(
-      transcript, current?.question || '', chatHistoryRef.current,
-    );
-    const reply = llmReply || localReply;
+    // Known daily chat / intents: Ananya replies instantly, locally, like a
+    // human — no waiting on a free server, no silence. Only unknown chat
+    // tries the LLM (short timeout), then a warm local fallback.
+    let reply = localReply;
+    if (!reply) {
+      setAiState('thinking');
+      setVoiceNote('Ananya is thinking…');
+      reply = await tryAnanyaLlmReply(
+        transcript, current?.question || '', chatHistoryRef.current, { timeoutMs: 3000 },
+      ) || `I understand. Thank you for talking with me. Let us continue. ${current?.question || ''}`;
+    }
     chatHistoryRef.current = [
       ...chatHistoryRef.current.slice(-6),
       { role: 'candidate' as const, text: transcript },
@@ -869,7 +873,7 @@ export const AiInterviewerPage: React.FC = () => {
     rec.lang = 'en-IN';
     rec.interimResults = true;
     rec.continuous = true;
-    (rec as any).maxAlternatives = 1;
+    (rec as any).maxAlternatives = 3;
     rec.onresult = (e: any) => {
       restartCountRef.current = 0;
       let interim = '';
@@ -880,8 +884,17 @@ export const AiInterviewerPage: React.FC = () => {
         if (!result.isFinal) { interim += `${transcript} `; continue; }
         // Normal conversation first: short chat is answered by Ananya and
         // never put into the scored answer box.
-        const intent = detectConversationIntent(transcript);
-        const generalChat = !intent && isGeneralChat(transcript);
+        // Check recognition alternatives too: if any hearing of the words
+        // is clear daily chat, Ananya answers it instead of scoring it.
+        const alternatives = [transcript];
+        for (let a = 1; a < Math.min(3, result.length || 1); a++) {
+          const alt = (result[a]?.transcript || '').trim();
+          if (alt) alternatives.push(alt);
+        }
+        const chatText = alternatives.find((t) => detectConversationIntent(t)
+          || dailyChatReply(t, {}, 0) || isGeneralChat(t)) || transcript;
+        const intent = detectConversationIntent(chatText);
+        const generalChat = !intent && (!!dailyChatReply(chatText, {}, 0) || isGeneralChat(chatText));
         const answerSoFar = answerRef.current.trim();
         if ((intent || generalChat) && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
           try { rec.stop(); } catch { /* noop */ }
@@ -890,7 +903,7 @@ export const AiInterviewerPage: React.FC = () => {
           if (!answerSoFar || detectConversationIntent(answerSoFar)) {
             setAnswer(''); answerRef.current = '';
           }
-          void handleConversation(intent, transcript);
+          void handleConversation(intent, chatText);
           return;
         }
         const next = appendTranscript(answerRef.current, transcript);
@@ -915,7 +928,7 @@ export const AiInterviewerPage: React.FC = () => {
       // few times so conversation feels continuous, unless Ananya is
       // speaking, the user stopped, or a fatal error happened.
       if (autoListenRef.current && !fatalVoiceRef.current && !speakingRef.current
-        && stageRef.current === 'interview' && restartCountRef.current < 6) {
+        && stageRef.current === 'interview' && restartCountRef.current < 12) {
         restartCountRef.current += 1;
         if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = window.setTimeout(() => startListeningRef.current(), 500);
@@ -948,6 +961,14 @@ export const AiInterviewerPage: React.FC = () => {
   startListeningRef.current = startListening;
 
   const toggleListening = () => {
+    // Barge-in: tapping Talk while Ananya speaks stops her and listens,
+    // like interrupting politely in a real conversation.
+    if (speakingRef.current) {
+      stopSpeaking(); speakingRef.current = false; setAiSpeaking(false);
+      autoListenRef.current = true; fatalVoiceRef.current = false; restartCountRef.current = 0;
+      window.setTimeout(() => startListening(), 250);
+      return;
+    }
     if (listeningRef.current || listening) {
       autoListenRef.current = false;
       if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);

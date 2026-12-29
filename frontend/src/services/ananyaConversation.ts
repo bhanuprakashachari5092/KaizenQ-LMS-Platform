@@ -141,3 +141,90 @@ export function appendTranscript(base: string, segment: string): string {
   if (b.toLowerCase().endsWith(s.toLowerCase())) return b;
   return `${b} ${s}`;
 }
+
+/**
+ * Daily-conversation brain (local, instant, zero server cost).
+ * Answers normal human chat — name, food, mood, jokes, Telugu-English
+ * phrases students actually say — warmly like a friendly woman interviewer,
+ * then gently returns to the interview. Returns null when it is not daily
+ * chat, so real answers still go to scoring and unknown chat can try LLM.
+ * `turn` rotates phrasing so she never sounds like a repeated recording.
+ */
+const pick = (options: string[], turn: number) => options[Math.abs(turn) % options.length];
+
+export function dailyChatReply(raw: string, ctx: ConversationContext & { candidateName?: string }, turn = 0): string | null {
+  const text = clean(raw || '');
+  const words = text.trim().split(' ').filter(Boolean);
+  if (!words.length || words.length > 14) return null;
+  const has = (...phrases: string[]) => phrases.some((p) => text.includes(` ${p} `) || text.trim() === p);
+  const name = (ctx.candidateName || '').trim().split(' ')[0];
+  const back = ctx.question
+    ? pick([
+        ` Shall we continue? ${ctx.question}`,
+        ` Now, back to your interview. ${ctx.question}`,
+        ` Okay, let us continue together. ${ctx.question}`,
+      ], turn)
+    : ' Shall we continue with the interview?';
+  const say = (options: string[]) => `${pick(options, turn)}${back}`;
+
+  if (has('what is your name', 'your name', 'who are you', 'nee peru enti', 'mee peru enti'))
+    return say([`I am Ananya, your KaizenQ interviewer. Nice to talk with you${name ? `, ${name}` : ''}.`,
+      'My name is Ananya. I am here to practise interviews with you, like a friendly senior.']);
+  if (has('tell me about yourself', 'about yourself', 'introduce yourself'))
+    return say(['I am Ananya from KaizenQ. I help students practise interviews, speak confidently, and improve step by step. I am friendly, so please talk freely with me.']);
+  if (has('bagunnava', 'bagunnara', 'ela unnav', 'ela unnaru', 'how are you doing', 'how is your day', 'how was your day'))
+    return say(['Nenu bagunnanu, thank you for asking. Meeru ela unnaru? Relax ga undandi.',
+      'I am doing very well, thank you. Talking with students like you makes my day good.']);
+  if (has('em chestunnav', 'em chestunnaru', 'what are you doing', 'what do you do'))
+    return say(['I am talking with you and helping you practise your interview. That is my favourite work.',
+      'Right now, I am listening to you carefully, like a real interviewer.']);
+  if (has('tinnava', 'tinnara', 'did you eat', 'have you eaten', 'lunch ayyinda', 'breakfast ayyinda'))
+    return say(['Ha ha, I am an AI interviewer, so I do not eat. But you please eat well before interviews, energy is important. Meeru tinnara?',
+      'I do not need food, but thank you for caring. Did you have your food properly today?']);
+  if (has('i am hungry', 'hungry', 'aakali', 'akali'))
+    return say(['Oh, please have some water and eat something after our practice. A fresh mind answers much better.']);
+  if (has('i am tired', 'tired', 'alasipoya', 'sleepy', 'i want to sleep'))
+    return say(['I understand, practice can feel tiring. Take a deep breath and relax your shoulders. We will go slowly, no pressure.']);
+  if (has('i am happy', 'very happy', 'i am fine', 'i am good', 'bagunnanu', 'super', 'great', 'awesome', 'wonderful'))
+    return say(['That is lovely to hear. Keep this same positive energy in your answers, interviewers like it.',
+      'Very good. Your confidence is showing. Let us use this energy well.']);
+  if (has('i am sad', 'feeling sad', 'bad day', 'i failed', 'no job', 'job ledu', 'worried', 'i am worried', 'stress', 'tension ga undi'))
+    return say(['I am sorry you are feeling like this. Please do not lose hope. Small daily practice really changes results, and I am here with you.',
+      'It is okay, every student feels this sometimes. We will improve one answer at a time, together.']);
+  if (has('tell me a joke', 'joke cheppu', 'make me laugh', 'funny'))
+    return say(['Okay, one small joke. Why did the computer go to the doctor? Because it had a virus. Now smile, and let us continue.']);
+  if (has('sing a song', 'song paadu', 'paata paadu', 'can you sing'))
+    return say(['Ha ha, singing is not my strong point. But I can speak with you nicely and help you shine in interviews.']);
+  if (has('you are beautiful', 'you look nice', 'you are sweet', 'you are kind', 'you are good', 'nice talking', 'i like you', 'i like talking'))
+    return say(['Thank you so much, that is very sweet of you. I also enjoy talking with you.',
+      'That made me smile, thank you. Let us make your interview answers equally impressive.']);
+  if (has('where is kaizenq', 'what is kaizenq', 'about kaizenq'))
+    return say(['KaizenQ is your learning platform for courses, practice and interview preparation. I am its AI interviewer, here to help you.']);
+  if (has('how old are you', 'your age', 'nee age enti'))
+    return say(['Ha ha, I do not have an age like humans. I am Ananya, always ready to practise with you.']);
+  if (has('do you speak telugu', 'telugu vacha', 'telugu matladava', 'speak telugu'))
+    return say(['Konchem Telugu artham avuthundi, but interview practice English lo cheddam, okay na? Simple English is enough.']);
+  if (has('i dont know english', "i don't know english", 'english radu', 'english kastam', 'my english is weak', 'english weak'))
+    return say(['No problem at all. Speak in simple small sentences. Grammar perfection is not needed, clear meaning is important. I will support you.']);
+  if (has('will i get a job', 'job vastunda', 'can i get job', 'will i pass', 'pass avuthaana'))
+    return say(['I cannot promise, but honest practice like this truly improves your chances. Keep learning daily and apply confidently.']);
+  if (has('what time is it', 'time enti', 'what is the time'))
+    return say(['Time is precious, so let us use our practice time well.']);
+  if (has('good night', 'goodnight'))
+    return say(['Good night, take good rest. A fresh mind tomorrow will answer even better.']);
+  if (has('see you tomorrow', 'repu kaluddam', 'tomorrow'))
+    return say(['Sure, we can practise again tomorrow. Daily practice makes a big difference.']);
+  if (has('are you married', 'married', 'your family', 'where is your home', 'your house'))
+    return say(['Ha ha, I am an AI interviewer from KaizenQ, so those things do not apply to me. But I am fully here for your practice.']);
+  if (has('i love you', 'love you'))
+    return say(['That is sweet, thank you. Let us keep our focus on your bright career and this interview.']);
+  if (has('who made you', 'who created you', 'evaru chesaru'))
+    return say(['The KaizenQ team created me to help students like you practise interviews confidently.']);
+  if (has('can we talk', 'talk to me', 'matladava', 'matladandi', 'just talk', 'chat with me'))
+    return say(['Of course, I am happy to talk with you. Tell me, how is your preparation going these days?']);
+  if (has('my preparation is good', 'preparation bagundi', 'preparing well', 'studying'))
+    return say(['Very good. Regular preparation plus speaking practice is the best combination.']);
+  if (has('no preparation', 'preparation ledu', 'not prepared'))
+    return say(['That is okay, starting today itself is progress. Answer from what you know, in simple words.']);
+  return null;
+}
