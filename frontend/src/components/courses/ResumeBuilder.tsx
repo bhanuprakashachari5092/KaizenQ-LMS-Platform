@@ -24,6 +24,7 @@ import { API_BASE_URL } from '@/config/api';
 import { CertificateService } from '@/services/achievementService';
 import { toast } from 'sonner';
 import { CheckoutModal } from './CheckoutModal';
+import { ResumeAtsPanel } from './ResumeAtsPanel';
 import { 
   RESUME_TEMPLATES_CONFIG, 
   ResumeTemplateRenderer 
@@ -49,7 +50,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   };
 
   const [fullName, setFullName] = useState(() =>
-    userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : 'Student Scholar')
+    userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : '')
   );
 
   const [email, setEmail] = useState(() =>
@@ -58,12 +59,12 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
 
   const [phone, setPhone] = useState(() => userProfile?.phone || '');
   const [location, setLocation] = useState('India');
-  const [jobTitle, setJobTitle] = useState(() => userProfile?.headline || 'Full Stack & AI Engineer');
+  const [jobTitle, setJobTitle] = useState(() => userProfile?.headline || '');
   const [website, setWebsite] = useState('');
   const [github, setGithub] = useState(() =>
     userProfile?.githubUsername
       ? `https://github.com/${userProfile.githubUsername}`
-      : (user?.email ? `https://github.com/${user.email.split('@')[0]}` : '')
+      : ''
   );
   const [linkedin, setLinkedin] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string>(() => {
@@ -75,47 +76,17 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   });
   const [showPhoto, setShowPhoto] = useState<boolean>(true);
   const [templateFilter, setTemplateFilter] = useState<'all' | 'photo' | 'ats'>('all');
-  const [summary, setSummary] = useState(
-    'Dedicated engineering professional mastering system architecture, full stack React & Node.js development, and AI engineering practices.'
-  );
+  const [summary, setSummary] = useState('');
 
-  const [skills, setSkills] = useState<string[]>([
-    'React.js',
-    'TypeScript',
-    'Node.js Express',
-    'Python AI Engineering',
-    'Git & GitHub',
-    'Linux Systems',
-    'SQL Database Normalization'
-  ]);
+  const [skills, setSkills] = useState<string[]>([]);
 
   const [newSkill, setNewSkill] = useState('');
 
-  const [experience, setExperience] = useState<ExperienceItem[]>([
-    {
-      role: 'Full Stack & AI Engineer Intern',
-      company: 'Software Innovation Labs',
-      duration: '2025 - Present',
-      desc: 'Implemented modular course learning systems, optimized database queries, and integrated real-time WebSocket speed leaderboard telemetry.',
-    },
-  ]);
+  const [experience, setExperience] = useState<ExperienceItem[]>([]);
 
-  const [education, setEducation] = useState<EducationItem[]>([
-    {
-      degree: 'Bachelor of Technology in Computer Science & AI',
-      school: 'Institute of Engineering & Technology',
-      duration: '2023 - 2027',
-    },
-  ]);
+  const [education, setEducation] = useState<EducationItem[]>([]);
 
-  const [projects, setProjects] = useState<ProjectItem[]>([
-    {
-      name: 'KaizenQ AI LMS & Knowledge Studio',
-      tech: 'React, Node.js, TypeScript, PostgreSQL, Gemini AI',
-      link: 'https://github.com',
-      desc: 'Engineered an interactive adaptive learning platform with real-time code sandboxes and AI automated tutor feedback.',
-    },
-  ]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
 
   const [certifications, setCertifications] = useState<string[]>([]);
   const [template, setTemplate] = useState<TemplateId>('overleaf_classic');
@@ -135,7 +106,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
 
     // 1. Initial hydration from user-scoped local storage
     const scopedName = localStorage.getItem(getStorageKey('fullname'));
-    setFullName(scopedName || userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : 'Student Scholar'));
+    setFullName(scopedName || userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : ''));
 
     const scopedEmail = localStorage.getItem(getStorageKey('email'));
     setEmail(scopedEmail || userProfile?.email || user?.email || '');
@@ -511,6 +482,8 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           </button>
         </div>
       </div>
+
+      <ResumeAtsPanel resume={resumeData} />
 
       {/* Visual Template Switcher Bar */}
       {mode === 'edit' && (
