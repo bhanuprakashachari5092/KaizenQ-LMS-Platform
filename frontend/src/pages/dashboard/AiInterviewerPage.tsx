@@ -737,9 +737,9 @@ export const AiInterviewerPage: React.FC = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-2 py-3 sm:px-4 sm:py-5">
-      <div className="overflow-hidden rounded-3xl bg-white text-slate-900 shadow-xl ring-1 ring-slate-200 dark:bg-zinc-950 dark:text-zinc-100 dark:ring-zinc-800">
+      <div className="text-slate-900 dark:text-zinc-100">
         {/* Meeting header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2">
           <div>
             <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">KaizenQ AI Interviewer</h1>
             <p className="text-xs text-slate-600 dark:text-zinc-400 sm:text-sm">
@@ -756,7 +756,7 @@ export const AiInterviewerPage: React.FC = () => {
         </div>
 
         {stage === 'lobby' && (
-          <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-2">
+          <div className="grid gap-4 px-1 py-4 lg:grid-cols-2">
             <div>
               {selfTile(false)}
               {controlBar}
@@ -885,7 +885,7 @@ export const AiInterviewerPage: React.FC = () => {
         )}
 
         {stage === 'interview' && current && (
-          <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[1fr_340px]">
+          <div className="grid gap-4 px-1 py-4 lg:grid-cols-[1fr_340px]">
             <div>
               {/* AI interviewer tile */}
               <div className={`relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-950 via-zinc-900 to-zinc-800 ring-2 ${aiSpeaking ? 'ring-emerald-400' : 'ring-transparent'}`}>
@@ -997,7 +997,7 @@ export const AiInterviewerPage: React.FC = () => {
         )}
 
         {stage === 'result' && summary && (
-          <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[1fr_340px]">
+          <div className="grid gap-4 px-1 py-4 lg:grid-cols-[1fr_340px]">
             <div>
               <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-950 via-zinc-900 to-zinc-800">
                 <div className="text-center">
