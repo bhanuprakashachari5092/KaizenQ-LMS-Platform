@@ -15,31 +15,83 @@ import {
 // uploaded or stored. Camera starts OFF; user turns it on in the lobby.
 
 // ── Browser voice helpers (free, no API key, no audio leaves the device) ────
-function speak(text: string, onDone?: () => void) {
+// Android Chrome loads voices ASYNC: getVoices() is often [] on first call
+// and the default en-IN voice can be male. So we wait for voiceschanged,
+// score every device voice, and let the user pick + test in the lobby.
+const FEMALE_HINT = /female|woman|heera|veena|priya|ananya|kavya|isha|neha|pooja|divya|shreya|aisha|zira|samantha|karen|moira|fiona|serena|aria|jenny|sonia|natasha|google.*hindi|हिन्दी/i;
+// NOTE: /male/ alone also matches "female" — require word-ish male markers.
+const MALE_HINT = /(^|[^e])male\b|\bman\b|ravi|arjun|rohit|david|daniel|george|ryan|christopher|eric|guy|prabhat|madhur/i;
+export function voiceScore(v: SpeechSynthesisVoice): number {
+  const name = `${v.name} ${v.voiceURI || ''}`.toLowerCase();
+  const lang = (v.lang || '').toLowerCase().replace('_', '-');
+  let score = 0;
+  if (lang.startsWith('en-in')) score += 50;
+  else if (lang.startsWith('hi-in') || lang.startsWith('hi')) score += 30;
+  else if (lang.startsWith('en')) score += 20;
+  if (/india|indian/.test(name)) score += 15;
+  if (FEMALE_HINT.test(name)) score += 60;
+  if (MALE_HINT.test(name)) score -= 80;
+  if (/female_1|#female|-f-|_f_|\bfemale\b/.test(name)) score += 25;
+  if (v.default) score += 2;
+  return score;
+}
+export function pickAnanyaVoice(
+  voices: SpeechSynthesisVoice[], preferredURI?: string,
+): SpeechSynthesisVoice | undefined {
+  if (!voices.length) return undefined;
+  const preferred = preferredURI
+    ? voices.find((v) => v.voiceURI === preferredURI || v.name === preferredURI)
+    : undefined;
+  if (preferred) return preferred;
+  return [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0];
+}
+function loadVoices(): Promise<SpeechSynthesisVoice[]> {
+  return new Promise((resolve) => {
+    const synth = window.speechSynthesis;
+    const now = synth.getVoices();
+    if (now.length) { resolve(now); return; }
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      synth.removeEventListener?.('voiceschanged', finish);
+      resolve(synth.getVoices());
+    };
+    synth.addEventListener?.('voiceschanged', finish);
+    // Retry polling too: some Android builds never fire voiceschanged.
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      if (synth.getVoices().length || tries >= 10) {
+        window.clearInterval(timer); finish();
+      }
+    }, 200);
+    window.setTimeout(finish, 2500);
+  });
+}
+function speak(text: string, onDone?: () => void, preferredURI?: string) {
   if (!('speechSynthesis' in window)) { onDone?.(); return; }
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.resume?.();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = 'en-IN';
-  utter.rate = 0.95;
-  // Ananya is female: prefer an Indian female voice by name, then any
-  // female voice, then en-IN; pitch lift keeps tone feminine if the
-  // device only offers a neutral/male voice.
-  const voices = window.speechSynthesis.getVoices();
-  const femaleName = /heera|veena|priya|ananya|kavya|isha|neha|female|zira|samantha|karen|moira|fiona|serena|aria|jenny|sonia|natasha/i;
-  const maleName = /male|ravi|arjun|david|daniel|george|ryan|christopher|eric|guy/i;
-  const isIn = (v: SpeechSynthesisVoice) => v.lang?.toLowerCase().startsWith('en-in') || /india/i.test(v.name);
-  const chosen =
-    voices.find((v) => isIn(v) && femaleName.test(v.name))
-    || voices.find((v) => femaleName.test(v.name) && !maleName.test(v.name))
-    || voices.find((v) => isIn(v) && !maleName.test(v.name))
-    || voices.find((v) => isIn(v))
-    || voices.find((v) => v.lang?.toLowerCase().startsWith('en') && !maleName.test(v.name));
-  if (chosen) utter.voice = chosen;
-  utter.pitch = chosen && femaleName.test(chosen.name) ? 1.05 : 1.25;
-  utter.onend = () => onDone?.();
-  utter.onerror = () => onDone?.();
-  window.speechSynthesis.speak(utter);
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  synth.resume?.();
+  loadVoices().then((voices) => {
+    const utter = new SpeechSynthesisUtterance(text);
+    const chosen = pickAnanyaVoice(voices, preferredURI);
+    if (chosen) {
+      utter.voice = chosen;
+      // Lang must match the chosen voice or Chrome may ignore the voice
+      // and fall back to the (male) device default.
+      utter.lang = chosen.lang || 'en-IN';
+    } else {
+      utter.lang = 'en-IN';
+    }
+    utter.rate = 0.95;
+    const isFemale = !!chosen && FEMALE_HINT.test(`${chosen.name} ${chosen.voiceURI || ''}`);
+    utter.pitch = isFemale ? 1.05 : 1.25;
+    utter.onend = () => onDone?.();
+    utter.onerror = () => onDone?.();
+    synth.resume?.();
+    synth.speak(utter);
+  }).catch(() => onDone?.());
 }
 function stopSpeaking() {
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -164,6 +216,12 @@ export const AiInterviewerPage: React.FC = () => {
   const engineRef = useRef<AdaptiveEngine | null>(null);
   const [adaptiveNote, setAdaptiveNote] = useState('');
   const [voiceNote, setVoiceNote] = useState('');
+  const [deviceVoices, setDeviceVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>(() => {
+    try { return localStorage.getItem('kaizenq-ananya-voice') || ''; } catch { return ''; }
+  });
+  const selectedVoiceRef = useRef(selectedVoiceURI);
+  selectedVoiceRef.current = selectedVoiceURI;
   const [submitting, setSubmitting] = useState(false);
   // Camera / mic / location (local only)
   const [cameraOn, setCameraOn] = useState(false);
@@ -222,7 +280,7 @@ export const AiInterviewerPage: React.FC = () => {
   const say = useCallback((text: string, state: typeof aiState = 'asking') => {
     setAiState(state);
     setAiSpeaking(true);
-    speak(text, () => { setAiSpeaking(false); setAiState('listening'); });
+    speak(text, () => { setAiSpeaking(false); setAiState('listening'); }, selectedVoiceRef.current || undefined);
   }, []);
   const askCurrent = useCallback((qs: InterviewQuestion[], i: number, voice: boolean) => {
     if (voice && qs[i]) say(`Question ${i + 1}. ${qs[i].question}`);
@@ -244,6 +302,17 @@ export const AiInterviewerPage: React.FC = () => {
     stopStream();
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
   }, [stopStream]);
+
+  // Load device voices (async on Android) and keep list fresh.
+  useEffect(() => {
+    if (!('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const refresh = () => setDeviceVoices(synth.getVoices());
+    refresh();
+    synth.addEventListener?.('voiceschanged', refresh);
+    loadVoices().then(setDeviceVoices).catch(() => undefined);
+    return () => synth.removeEventListener?.('voiceschanged', refresh);
+  }, []);
 
   // Live permission state: if user fixes a blocked permission in Chrome
   // site settings, status updates automatically and we retry once.
@@ -877,6 +946,55 @@ export const AiInterviewerPage: React.FC = () => {
                 <input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} />
                 Voice ON — AI speaks questions, I answer by voice or typing
               </label>
+              {voiceOn && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+                  <label className={label}>Ananya voice (female, Indian English)</label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedVoiceURI}
+                      onChange={(e) => {
+                        setSelectedVoiceURI(e.target.value);
+                        try { localStorage.setItem('kaizenq-ananya-voice', e.target.value); } catch { /* ignore */ }
+                      }}
+                      className={`${inputCls} min-w-0 flex-1`}
+                      aria-label="Choose Ananya voice"
+                    >
+                      <option value="">
+                        Auto — best Indian female{(() => { const v = pickAnanyaVoice(deviceVoices); return v ? `: ${v.name} (${v.lang})` : ' (loading voices…)'; })()}
+                      </option>
+                      {[...deviceVoices]
+                        .sort((a, b) => voiceScore(b) - voiceScore(a))
+                        .map((v) => (
+                          <option key={`${v.voiceURI}-${v.lang}`} value={v.voiceURI}>
+                            {v.name} ({v.lang}){FEMALE_HINT.test(`${v.name} ${v.voiceURI}`) ? ' — female' : ''}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => speak(
+                        'Hello, I am Ananya, your KaizenQ interviewer. Let us begin.',
+                        undefined,
+                        selectedVoiceURI || undefined,
+                      )}
+                      className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500"
+                    >
+                      Test voice
+                    </button>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-600 dark:text-zinc-400">
+                    {deviceVoices.length === 0
+                      ? 'Loading voices from your device… tap Test voice in a few seconds.'
+                      : (() => {
+                          const v = pickAnanyaVoice(deviceVoices, selectedVoiceURI || undefined);
+                          const female = v && FEMALE_HINT.test(`${v.name} ${v.voiceURI || ''}`);
+                          return female
+                            ? `Selected voice: ${v.name} (${v.lang}). If it still sounds male, choose another female voice above and tap Test voice.`
+                            : `Selected voice: ${v ? `${v.name} (${v.lang})` : 'device default'}. This device does not list a clear female voice, so Ananya uses a higher pitch. Pick any voice above to try, or install Google Text-to-Speech Indian English female voice in phone settings.`;
+                        })()}
+                  </p>
+                </div>
+              )}
               {!sttSupported && (
                 <p className="text-sm text-amber-700 dark:text-amber-400">
                   Voice typing is not supported in this browser. Typing works. For voice, use Chrome.

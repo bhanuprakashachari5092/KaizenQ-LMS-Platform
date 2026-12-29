@@ -45,8 +45,15 @@ test('camera and mic requested separately (mic-only laptops work)', () => {
   assert.doesNotMatch(page, /video: wantVideo \?/);
 });
 
-test('Ananya voice prefers Indian female voice with pitch lift fallback', () => {
+test('Ananya voice: async voices, Indian female scoring, picker + test', () => {
+  assert.match(page, /voiceschanged/);
+  assert.match(page, /loadVoices/);
+  assert.match(page, /pickAnanyaVoice/);
   assert.match(page, /heera\|veena\|priya/i);
-  assert.match(page, /femaleName\.test\(v\.name\)/);
-  assert.match(page, /utter\.pitch = .*1\.25/);
+  assert.match(page, /utter\.pitch = isFemale \? 1\.05 : 1\.25/);
+  assert.match(page, /Test voice/);
+  assert.match(page, /Choose Ananya voice/);
+  assert.match(page, /kaizenq-ananya-voice/);
+  // /male/ must not match "female"
+  assert.doesNotMatch(page, /maleName = \/male\|/);
 });
