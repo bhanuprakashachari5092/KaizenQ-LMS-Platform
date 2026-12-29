@@ -73,3 +73,38 @@ test('page wiring: auto-listen, talk button, mic release, chat not scored', () =
   assert.ok(s.includes('Chat is not scored'));
   assert.ok(!s.includes('Answer by Voice'));
 });
+
+const { buildAnanyaPrompt, safeAnanyaReply, tryAnanyaLlmReply, isGeneralChat } =
+  await import('../src/services/ananyaLlm.ts');
+
+test('LLM prompt guards: no answering, no rubric, return to question', () => {
+  const p = buildAnanyaPrompt('I am nervous', ctx.question, [{ role: 'candidate', text: 'hello' }]);
+  assert.ok(p.includes('Do NOT answer the interview question'));
+  assert.ok(p.includes('Do NOT give hints, key points, scores or rubric'));
+  assert.ok(p.includes(ctx.question));
+});
+
+test('LLM success reply used and returns to question', async () => {
+  const fetchFn = async () => ({ ok: true, json: async () => ({ answer: 'That is okay, take a breath. You are doing fine.' }) });
+  const r = await tryAnanyaLlmReply('I am nervous', ctx.question, [], { fetchFn, baseUrl: 'https://x' });
+  assert.ok(r.includes('take a breath'));
+  assert.ok(r.includes(ctx.question));
+});
+
+test('LLM fallback on not-found, unsafe, error and timeout', async () => {
+  const notFound = async () => ({ ok: true, json: async () => ({ answer: 'Ee topic mana course data lo clear ga dorakaledu.' }) });
+  assert.equal(await tryAnanyaLlmReply('hello', ctx.question, [], { fetchFn: notFound, baseUrl: 'https://x' }), null);
+  assert.equal(safeAnanyaReply('The correct answer is React and Firebase.', ctx.question), null);
+  const boom = async () => { throw new Error('offline'); };
+  assert.equal(await tryAnanyaLlmReply('hello', ctx.question, [], { fetchFn: boom, baseUrl: 'https://x' }), null);
+  const slow = (url, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  assert.equal(await tryAnanyaLlmReply('hello', ctx.question, [], { fetchFn: slow, baseUrl: 'https://x', timeoutMs: 20 }), null);
+});
+
+test('general chat detection does not steal answers', () => {
+  assert.equal(isGeneralChat('what is your name'), true);
+  assert.equal(isGeneralChat('tell me about yourself'), true);
+  assert.equal(isGeneralChat('My main work was building KaizenQ LMS with React and Firebase'), false);
+});

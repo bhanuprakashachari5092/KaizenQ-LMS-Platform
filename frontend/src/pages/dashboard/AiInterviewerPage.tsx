@@ -13,6 +13,7 @@ import { requestMediaWithFallback } from '@/services/mediaPermissions';
 import {
   appendTranscript, conversationReply, detectConversationIntent, recognitionErrorMessage,
 } from '@/services/ananyaConversation';
+import { isGeneralChat, tryAnanyaLlmReply, type ChatTurn } from '@/services/ananyaLlm';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
 // tiles, bottom control bar, captions, side panel), original KaizenQ
@@ -305,6 +306,7 @@ export const AiInterviewerPage: React.FC = () => {
   const answerRef = useRef('');
   const voiceOnRef = useRef(true);
   const rateScaleRef = useRef(1);
+  const chatHistoryRef = useRef<ChatTurn[]>([]);
   const answerBaseRef = useRef('');
   const streamRef = useRef<MediaStream | null>(null);
   const requestOneRef = useRef<(kind: 'video' | 'audio') => Promise<boolean>>(async () => false);
@@ -820,17 +822,35 @@ export const AiInterviewerPage: React.FC = () => {
     void requestMedia(false, true);
   };
 
-  const handleConversation = (intent: NonNullable<ReturnType<typeof detectConversationIntent>>) => {
+  const handleConversation = async (
+    intent: ReturnType<typeof detectConversationIntent>, transcript: string,
+  ) => {
     setHeardText('');
     if (intent === 'explain' || intent === 'dont-understand') setShowExplain(true);
     if (intent === 'slower') { setSpeechRateScale(0.78); rateScaleRef.current = 0.78; }
-    const reply = conversationReply(intent, {
-      question: current?.question, explain: current?.explain, hint: current?.hint,
-      questionNumber: index + 1, totalQuestions: questions.length,
-    });
-    setVoiceNote(`Ananya: ${reply}`);
+    const localReply = intent
+      ? conversationReply(intent, {
+        question: current?.question, explain: current?.explain, hint: current?.hint,
+        questionNumber: index + 1, totalQuestions: questions.length,
+      })
+      : `I understand. Let us continue. ${current?.question || ''}`;
     autoListenRef.current = voiceOnRef.current;
+    setAiState('thinking');
+    setVoiceNote('Ananya is thinking…');
+    // LLM path first (existing free KaizenQ backend); local reply fallback
+    // on timeout/unavailable/unsafe output — never silence.
+    const llmReply = await tryAnanyaLlmReply(
+      transcript, current?.question || '', chatHistoryRef.current,
+    );
+    const reply = llmReply || localReply;
+    chatHistoryRef.current = [
+      ...chatHistoryRef.current.slice(-6),
+      { role: 'candidate' as const, text: transcript },
+      { role: 'ananya' as const, text: reply },
+    ];
+    setVoiceNote(`Ananya: ${reply}`);
     if (voiceOnRef.current) say(reply, 'feedback');
+    else setAiState('listening');
   };
 
   const startListening = () => {
@@ -861,15 +881,16 @@ export const AiInterviewerPage: React.FC = () => {
         // Normal conversation first: short chat is answered by Ananya and
         // never put into the scored answer box.
         const intent = detectConversationIntent(transcript);
+        const generalChat = !intent && isGeneralChat(transcript);
         const answerSoFar = answerRef.current.trim();
-        if (intent && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
+        if ((intent || generalChat) && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
           try { rec.stop(); } catch { /* noop */ }
           listeningRef.current = false;
           setListening(false);
           if (!answerSoFar || detectConversationIntent(answerSoFar)) {
             setAnswer(''); answerRef.current = '';
           }
-          handleConversation(intent);
+          void handleConversation(intent, transcript);
           return;
         }
         const next = appendTranscript(answerRef.current, transcript);
