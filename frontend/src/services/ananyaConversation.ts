@@ -12,6 +12,94 @@ export type ConversationIntent =
 const clean = (text: string) =>
   ` ${text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
 
+// ── Candidate name: always the actual user's, never a default ─────────────
+// Ananya must call each student by their own name (logged-in profile first,
+// then the resume they uploaded, then a name they state in chat) and use NO
+// name when none is known. She must never call everyone by one person's name.
+const NAME_PLACEHOLDERS = new Set([
+  'learner', 'student', 'user', 'candidate', 'guest', 'admin', 'test',
+  'unknown', 'name', 'your', 'kaizenq', 'ananya',
+]);
+const NAME_TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'shri', 'sri', 'smt', 'kumari']);
+const titleCaseName = (w: string) =>
+  w.split('-').map((x) => x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x).join('-');
+
+/**
+ * The one name Ananya should speak for a full name, or '' when the source is
+ * not a real personal name (email, email-prefix, placeholder like "Learner").
+ * Indian name order varies (surname-first "Sarabu Manoj Kumar" and
+ * given-first "Priya Sharma" both occur), so this is only a suggestion: the
+ * lobby shows it in an editable "Ananya will call you" field the student can
+ * correct before joining, and that correction always wins.
+ */
+export function spokenFirstName(raw?: string | null): string {
+  const text = (raw || '').trim();
+  if (!text || text.includes('@') || /\d/.test(text)) return '';
+  const parts = text.replace(/[^A-Za-z'\- ]+/g, ' ').split(/\s+/)
+    .map((w) => w.replace(/^'+|'+$/g, ''))
+    .filter((w) => w.length >= 2 && !NAME_TITLES.has(w.toLowerCase()));
+  if (!parts.length || parts.some((w) => NAME_PLACEHOLDERS.has(w.toLowerCase()))) return '';
+  const chosen = parts.length >= 3 ? parts[1] : parts[0];
+  return titleCaseName(chosen);
+}
+
+/** First real spoken name from the given sources, in priority order. */
+export function resolveCandidateName(...sources: Array<string | null | undefined>): string {
+  for (const src of sources) {
+    const name = spokenFirstName(src);
+    if (name) return name;
+  }
+  return '';
+}
+
+const RESUME_HEADING_WORDS = new Set([
+  'resume', 'curriculum', 'vitae', 'summary', 'profile', 'objective',
+  'skills', 'technical', 'education', 'experience', 'projects', 'project',
+  'contact', 'achievements', 'certifications', 'engineer', 'developer',
+  'student', 'fresher', 'intern', 'portfolio', 'linkedin', 'github',
+  'python', 'react', 'java', 'javascript', 'typescript', 'node', 'sql',
+  'html', 'css', 'firebase', 'git', 'machine', 'learning', 'data',
+  'science', 'artificial', 'intelligence', 'full', 'stack', 'frontend',
+  'backend', 'software', 'web', 'development', 'programming', 'languages',
+]);
+
+/**
+ * Best-effort candidate name from the top of an uploaded resume, used only
+ * when the logged-in profile has no usable name. Conservative: a short
+ * capitalised alphabetic line near the top, never a heading/contact line.
+ */
+export function extractResumeName(text: string): string {
+  const lines = (text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
+  for (const line of lines) {
+    const labelled = line.match(/^name\s*[:\-]\s*(.+)$/i);
+    const candidate = (labelled ? labelled[1] : line).trim();
+    if (/@|https?:|www\.|\d/.test(candidate)) continue;
+    const words = candidate.split(/\s+/).filter(Boolean);
+    if (words.length < 2 || words.length > 4) continue;
+    if (!words.every((w) => /^[A-Za-z][A-Za-z'\-]*$/.test(w))) continue;
+    if (words.some((w) => RESUME_HEADING_WORDS.has(w.toLowerCase()))) continue;
+    // Name lines are capitalised or UPPER CASE, not a lowercase sentence.
+    if (!words.every((w) => /^[A-Z]/.test(w))) continue;
+    return words.map(titleCaseName).join(' ');
+  }
+  return '';
+}
+
+/** Name the candidate states in chat: "my name is Priya", "call me Priya". */
+export function extractStatedName(raw: string): string {
+  const text = (raw || '').trim();
+  if (text.split(/\s+/).filter(Boolean).length > 8) return '';
+  const words = text.split(/\s+/).filter(Boolean).length;
+  const m = text.match(/\b(?:my name is|call me)\s+([A-Za-z][A-Za-z'\-]{1,24})\b/i)
+    || (words === 3 ? text.match(/^i am\s+([A-Za-z][A-Za-z'\-]{1,24})\.?$/i) : null);
+  if (!m) return '';
+  const name = spokenFirstName(m[1]);
+  // "I am nervous / ready / fine…" is a feeling, not a name.
+  const feelings = new Set(['nervous', 'ready', 'fine', 'good', 'happy', 'sad', 'tired',
+    'hungry', 'sorry', 'okay', 'here', 'back', 'confused', 'scared', 'tense', 'shy']);
+  return feelings.has(name.toLowerCase()) ? '' : name;
+}
+
 /**
  * Detect a conversational command. Only SHORT utterances qualify, so a real
  * answer that merely starts with "Hello, in my project I…" is never stolen
@@ -68,14 +156,15 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
     : ' Let us continue with the interview.';
   switch (intent) {
     case 'greeting': {
-      const parts = (ctx.candidateName || '').trim().split(/\s+/).filter(Boolean);
-      const first = parts.length >= 3 ? parts[1] : parts[0];
+      const first = spokenFirstName(ctx.candidateName);
       return first
         ? `Hi ${first}, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`
         : `Hi, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`;
     }
-    case 'how-are-you':
-      return `I am doing well, thank you for asking. I hope you are comfortable.${back}`;
+    case 'how-are-you': {
+      const first = spokenFirstName(ctx.candidateName);
+      return `I am doing well, thank you for asking${first ? `, ${first}` : ''}. I hope you are comfortable.${back}`;
+    }
     case 'can-you-hear':
       return `Yes, I can hear you clearly. Please go ahead with your answer.${back}`;
     case 'repeat':
@@ -87,10 +176,14 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
       return `Of course, I will speak slowly now.${back}`;
     case 'ready':
       return `Great, let us begin.${back}`;
-    case 'thanks':
-      return `You are most welcome.${back}`;
-    case 'nervous':
-      return `It is completely okay to feel nervous. Take a slow breath. There is no hurry, and simple words are enough.${back}`;
+    case 'thanks': {
+      const first = spokenFirstName(ctx.candidateName);
+      return `You are most welcome${first ? `, ${first}` : ''}.${back}`;
+    }
+    case 'nervous': {
+      const first = spokenFirstName(ctx.candidateName);
+      return `It is completely okay to feel nervous${first ? `, ${first}` : ''}. Take a slow breath. There is no hurry, and simple words are enough.${back}`;
+    }
     case 'give-minute':
       return `Of course, take your time. I will wait here. When you are ready, just start speaking.${back}`;
     case 'voice-nice':
@@ -101,8 +194,10 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
       return `Please do not worry, no need to say sorry. Mistakes are part of practice.${back}`;
     case 'okay':
       return `Good.${back}`;
-    case 'bye':
-      return 'Goodbye, and all the best for your preparation. You can tap End to see your result, or keep answering if you wish to continue.';
+    case 'bye': {
+      const first = spokenFirstName(ctx.candidateName);
+      return `Goodbye${first ? `, ${first}` : ''}, and all the best for your preparation. You can tap End to see your result, or keep answering if you wish to continue.`;
+    }
     default:
       return back.trim();
   }
@@ -163,7 +258,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   const words = text.trim().split(' ').filter(Boolean);
   if (!words.length || words.length > 14) return null;
   const has = (...phrases: string[]) => phrases.some((p) => text.includes(` ${p} `) || text.trim() === p);
-  const _parts = (ctx.candidateName || '').trim().split(/\s+/).filter(Boolean); const name = _parts.length >= 3 ? _parts[1] : _parts[0];
+  const name = spokenFirstName(ctx.candidateName);
   const back = ctx.question
     ? pick([
         ` Shall we continue? ${ctx.question}`,
@@ -173,6 +268,10 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     : ' Shall we continue with the interview?';
   const say = (options: string[]) => `${pick(options, turn)}${back}`;
 
+  const stated = extractStatedName(raw);
+  if (stated)
+    return say([`Nice to meet you, ${stated}. I will call you ${stated} from now.`]);
+
   if (has('what is your name', 'your name', 'who are you', 'nee peru enti', 'mee peru enti'))
     return say([`I am Ananya, your KaizenQ interviewer. Nice to talk with you${name ? `, ${name}` : ''}.`,
       'My name is Ananya. I am here to practise interviews with you, like a friendly senior.']);
@@ -180,7 +279,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     return say(['I am Ananya from KaizenQ. I help students practise interviews, speak confidently, and improve step by step. I am friendly, so please talk freely with me.']);
   if (has('bagunnava', 'bagunnara', 'ela unnav', 'ela unnaru', 'how are you doing', 'how is your day', 'how was your day'))
     return say(['Nenu bagunnanu, thank you for asking. Meeru ela unnaru? Relax ga undandi.',
-      'I am doing very well, thank you. Talking with students like you makes my day good.']);
+      `I am doing very well, thank you${name ? `, ${name}` : ''}. Talking with students like you makes my day good.`]);
   if (has('em chestunnav', 'em chestunnaru', 'what are you doing', 'what do you do'))
     return say(['I am talking with you and helping you practise your interview. That is my favourite work.',
       'Right now, I am listening to you carefully, like a real interviewer.']);
@@ -195,7 +294,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     return say(['That is lovely to hear. Keep this same positive energy in your answers, interviewers like it.',
       'Very good. Your confidence is showing. Let us use this energy well.']);
   if (has('i am sad', 'feeling sad', 'bad day', 'i failed', 'no job', 'job ledu', 'worried', 'i am worried', 'stress', 'tension ga undi'))
-    return say(['I am sorry you are feeling like this. Please do not lose hope. Small daily practice really changes results, and I am here with you.',
+    return say([`I am sorry you are feeling like this${name ? `, ${name}` : ''}. Please do not lose hope. Small daily practice really changes results, and I am here with you.`,
       'It is okay, every student feels this sometimes. We will improve one answer at a time, together.']);
   if (has('tell me a joke', 'joke cheppu', 'make me laugh', 'funny'))
     return say(['Okay, one small joke. Why did the computer go to the doctor? Because it had a virus. Now smile, and let us continue.']);
@@ -211,7 +310,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   if (has('do you speak telugu', 'telugu vacha', 'telugu matladava', 'speak telugu'))
     return say(['Konchem Telugu artham avuthundi, but interview practice English lo cheddam, okay na? Simple English is enough.']);
   if (has('i dont know english', "i don't know english", 'english radu', 'english kastam', 'my english is weak', 'english weak'))
-    return say(['No problem at all. Speak in simple small sentences. Grammar perfection is not needed, clear meaning is important. I will support you.']);
+    return say([`No problem at all${name ? `, ${name}` : ''}. Speak in simple small sentences. Grammar perfection is not needed, clear meaning is important. I will support you.`]);
   if (has('will i get a job', 'job vastunda', 'can i get job', 'will i pass', 'pass avuthaana'))
     return say(['I cannot promise, but honest practice like this truly improves your chances. Keep learning daily and apply confidently.']);
   if (has('what time is it', 'time enti', 'what is the time'))
@@ -232,5 +331,15 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     return say(['Very good. Regular preparation plus speaking practice is the best combination.']);
   if (has('no preparation', 'preparation ledu', 'not prepared'))
     return say(['That is okay, starting today itself is progress. Answer from what you know, in simple words.']);
+  if (has('what is my name', 'my name', 'naa peru enti', 'na peru enti', 'do you know my name'))
+    return say([name
+      ? `Of course, you are ${name}. I remember the student I am talking with.`
+      : 'You have not told me your name yet. Tell me, what should I call you?']);
+  if (has('nice to meet you', 'pleased to meet you', 'glad to meet you'))
+    return say([`Nice to meet you too${name ? `, ${name}` : ''}. I am happy we are practising together.`]);
+  if (has('what s up', 'whats up', 'sup', 'how is life', 'ela undi life'))
+    return say([`All good here${name ? `, ${name}` : ''}, I am enjoying talking with you. How is your day going?`]);
+  if (has('where are you', 'where are you now'))
+    return say(['I am right here with you in KaizenQ, listening carefully like a real interviewer.']);
   return null;
 }

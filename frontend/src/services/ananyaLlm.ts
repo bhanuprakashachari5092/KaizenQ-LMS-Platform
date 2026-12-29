@@ -8,7 +8,7 @@ const DEFAULT_BASE = 'https://kaizenq-ai-tutor.onrender.com';
 
 export interface ChatTurn { role: 'candidate' | 'ananya'; text: string }
 
-export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string, history: ChatTurn[] = []): string {
+export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string, history: ChatTurn[] = [], candidateName = ''): string {
   const recent = history.slice(-6)
     .map((t) => `${t.role === 'candidate' ? 'Candidate' : 'Ananya'}: ${t.text.slice(0, 200)}`)
     .join('\n');
@@ -16,6 +16,9 @@ export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string
     'You are Ananya, a friendly, professional female AI interviewer at KaizenQ.',
     'The candidate is chatting normally during a mock interview. Reply naturally and warmly in simple Indian English, maximum 45 words, 1-3 short sentences.',
     'Rules: Do NOT answer the interview question for the candidate. Do NOT give hints, key points, scores or rubric. Do NOT ask a new interview question. Gently return to the current question at the end.',
+    candidateName
+      ? `The candidate's name is ${candidateName}. Address them by this name naturally sometimes, like a friendly human. Never call them by any other name.`
+      : 'You do not know the candidate\'s name. Do not invent or guess a name for them; speak warmly without a name.',
     `Current interview question (return to this, do not answer it): ${currentQuestion}`,
     recent ? `Recent chat:\n${recent}` : '',
     `Candidate said: ${candidateSaid.slice(0, 300)}`,
@@ -26,10 +29,18 @@ export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string
 const REJECT = /mana course data|not (found|mentioned) in|lesson open|key points|rubric|score\s*\d|correct answer is|you should say/i;
 
 /** Validate an LLM reply before Ananya speaks it. */
-export function safeAnanyaReply(raw: string, currentQuestion: string): string | null {
+export function safeAnanyaReply(raw: string, currentQuestion: string, candidateName = ''): string | null {
   const text = (raw || '').replace(/\s+/g, ' ').trim();
   if (text.length < 8 || text.length > 520) return null;
   if (REJECT.test(text)) return null;
+  // Never speak a wrong/invented candidate name: a greeting name must be the
+  // actual candidate's name (or Ananya herself), else reject -> local reply.
+  const greet = text.match(/\b(?:[Hh]i|[Hh]ello|[Hh]ey|[Dd]ear)\s+([A-Z][a-z]{1,24})\b/);
+  if (greet) {
+    const spoken = greet[1].toLowerCase();
+    const allowed = new Set(['ananya', 'there', 'everyone', candidateName.trim().toLowerCase()]);
+    if (!allowed.has(spoken)) return null;
+  }
   // Must return to the interview; append the question if the LLM forgot.
   if (currentQuestion && !text.toLowerCase().includes(currentQuestion.toLowerCase().slice(0, 40))) {
     return `${text} Let us continue. ${currentQuestion}`;
@@ -47,7 +58,7 @@ export async function tryAnanyaLlmReply(
   candidateSaid: string,
   currentQuestion: string,
   history: ChatTurn[] = [],
-  opts: { timeoutMs?: number; fetchFn?: FetchFn; baseUrl?: string } = {},
+  opts: { timeoutMs?: number; fetchFn?: FetchFn; baseUrl?: string; candidateName?: string } = {},
 ): Promise<string | null> {
   const fetchFn = opts.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
   if (!fetchFn) return null;
@@ -59,7 +70,7 @@ export async function tryAnanyaLlmReply(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        question: buildAnanyaPrompt(candidateSaid, currentQuestion, history),
+        question: buildAnanyaPrompt(candidateSaid, currentQuestion, history, opts.candidateName || ''),
         mode: 'interview',
         use_rag: false,
         language_style: 'english',
@@ -68,7 +79,7 @@ export async function tryAnanyaLlmReply(
     });
     if (!res?.ok) return null;
     const data = await res.json();
-    return safeAnanyaReply(data?.answer || '', currentQuestion);
+    return safeAnanyaReply(data?.answer || '', currentQuestion, opts.candidateName || '');
   } catch {
     return null; // timeout / offline / backend sleeping → local reply
   } finally {

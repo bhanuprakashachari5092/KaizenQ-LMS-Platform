@@ -11,7 +11,9 @@ import {
 import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 import { requestMediaWithFallback } from '@/services/mediaPermissions';
 import {
-  appendTranscript, conversationReply, dailyChatReply, detectConversationIntent, recognitionErrorMessage,
+  appendTranscript, conversationReply, dailyChatReply, detectConversationIntent,
+  extractResumeName, extractStatedName, recognitionErrorMessage, resolveCandidateName,
+  spokenFirstName,
 } from '@/services/ananyaConversation';
 import { isGeneralChat, tryAnanyaLlmReply, type ChatTurn } from '@/services/ananyaLlm';
 import { useAuth } from '@/contexts/AuthContext';
@@ -230,7 +232,6 @@ type PermState = 'idle' | 'prompt' | 'requesting' | 'granted' | 'denied' | 'unsu
 
 export const AiInterviewerPage: React.FC = () => {
   const { user, userProfile } = useAuth() as any;
-  const candidateName = userProfile?.name || user?.displayName || '';
   // Logged-in interview route must never be indexed; the public,
   // indexable page is /ai-interviewer.
   React.useEffect(() => {
@@ -244,6 +245,9 @@ export const AiInterviewerPage: React.FC = () => {
   }, []);
   const [stage, setStage] = useState<Stage>('lobby');
   const [resumeText, setResumeText] = useState('');
+  // What Ananya calls this student. Null = suggestion from logged-in profile
+  // or resume; the student can correct it in the lobby and that always wins.
+  const [callNameEdit, setCallNameEdit] = useState<string | null>(null);
   const [skillsEdit, setSkillsEdit] = useState<string | null>(null);
   const [projectsEdit, setProjectsEdit] = useState<string | null>(null);
   const [achievementsEdit, setAchievementsEdit] = useState<string | null>(null);
@@ -343,6 +347,15 @@ export const AiInterviewerPage: React.FC = () => {
     strengths: strengthsEdit === null ? parsedProfile.strengths
       : strengthsEdit.split(',').map((s) => s.trim()).filter(Boolean),
   }), [parsedProfile, skillsEdit, projectsEdit, achievementsEdit, experienceEdit, educationEdit, strengthsEdit]);
+  // Actual user's name only: logged-in profile (fullName/name/displayName),
+  // else the uploaded resume's name, else no name. Never a default name.
+  const suggestedCallName = resolveCandidateName(
+    userProfile?.fullName, userProfile?.name, user?.displayName,
+    extractResumeName(resumeText),
+  );
+  const candidateName = callNameEdit === null
+    ? suggestedCallName
+    : spokenFirstName(callNameEdit);
   const current = questions[index];
   const summary = useMemo(
     () => (stage === 'result' ? summarise(questions, scores) : null),
@@ -702,7 +715,7 @@ export const AiInterviewerPage: React.FC = () => {
     setAdaptiveNote(profile.skills.length ? `Resume skills found: ${profile.skills.join(', ')}. Adaptive engine on: ML scoring + RL question selection.` : 'No resume skills found — role questions only. Adaptive engine on: ML scoring + RL question selection.');
     if (voiceOn && qs[0]) {
       say(
-        `Hello, and a very warm welcome. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. ` +
+        `Hello${candidateName ? ` ${candidateName}` : ''}, and a very warm welcome. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. ` +
         `Please relax and be comfortable. I have gone through your resume, and I will ask you ${qs.length} questions for the ${ROLES.find((r) => r.id === role)?.label || 'selected'} role, one by one. ` +
         `Please answer in your own simple words, just like a real interview. Shall we begin? ${qs[0].question}`,
         'greeting',
@@ -832,12 +845,15 @@ export const AiInterviewerPage: React.FC = () => {
     if (intent === 'explain' || intent === 'dont-understand') setShowExplain(true);
     if (intent === 'slower') { setSpeechRateScale(0.78); rateScaleRef.current = 0.78; }
     const turn = chatHistoryRef.current.length;
+    const statedName = extractStatedName(transcript);
+    if (statedName) setCallNameEdit(statedName);
+    const effectiveName = statedName || candidateName;
     const localReply = intent
       ? conversationReply(intent, {
         question: current?.question, explain: current?.explain, hint: current?.hint,
-        questionNumber: index + 1, totalQuestions: questions.length, candidateName,
+        questionNumber: index + 1, totalQuestions: questions.length, candidateName: effectiveName,
       })
-      : dailyChatReply(transcript, { question: current?.question, candidateName }, turn);
+      : dailyChatReply(transcript, { question: current?.question, candidateName: effectiveName }, turn);
     autoListenRef.current = voiceOnRef.current;
     // Known daily chat / intents: Ananya replies instantly, locally, like a
     // human — no waiting on a free server, no silence. Only unknown chat
@@ -847,7 +863,7 @@ export const AiInterviewerPage: React.FC = () => {
       setAiState('thinking');
       setVoiceNote('Ananya is thinking…');
       reply = await tryAnanyaLlmReply(
-        transcript, current?.question || '', chatHistoryRef.current, { timeoutMs: 3000 },
+        transcript, current?.question || '', chatHistoryRef.current, { timeoutMs: 3000, candidateName: effectiveName },
       ) || `I understand. Thank you for talking with me. Let us continue. ${current?.question || ''}`;
     }
     chatHistoryRef.current = [
@@ -1141,6 +1157,18 @@ export const AiInterviewerPage: React.FC = () => {
             </div>
 
             <div className={`${card} space-y-4`}>
+              <div>
+                <label className={label}>Ananya will call you</label>
+                <input value={callNameEdit ?? suggestedCallName}
+                  onChange={(e) => setCallNameEdit(e.target.value)}
+                  className={inputCls} placeholder="Your name (optional)"
+                  aria-label="Name Ananya should call you" autoComplete="given-name" />
+                <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                  Taken from your KaizenQ profile or resume. Change it if this is
+                  not your name — Ananya will use exactly this name. Leave it
+                  empty and she will not use any name.
+                </p>
+              </div>
               <div>
                 <label className={label}>1. Your resume (PDF or text file)</label>
                 <label className="mt-2 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/60 dark:bg-indigo-950/40 dark:text-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-950/60">

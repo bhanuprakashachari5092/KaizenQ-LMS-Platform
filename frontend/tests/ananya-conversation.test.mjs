@@ -131,3 +131,73 @@ test('greeting uses candidate name like a human', () => {
   const r = conversationReply('greeting', { ...ctx, candidateName: 'Sarabu Manoj Kumar' });
   assert.ok(r.startsWith('Hi Manoj, how are you?'));
 });
+
+const { spokenFirstName, resolveCandidateName, extractResumeName, extractStatedName } =
+  await import('../src/services/ananyaConversation.ts');
+
+test('name is each actual user, never everyone Manoj', () => {
+  assert.ok(conversationReply('greeting', { ...ctx, candidateName: 'Priya Sharma' })
+    .startsWith('Hi Priya, how are you?'));
+  assert.ok(conversationReply('greeting', { ...ctx, candidateName: 'Sarabu Manoj Kumar' })
+    .startsWith('Hi Manoj, how are you?'));
+  assert.ok(conversationReply('greeting', { ...ctx, candidateName: 'Arjun' })
+    .startsWith('Hi Arjun, how are you?'));
+  assert.ok(!conversationReply('greeting', { ...ctx, candidateName: 'Priya Sharma' }).includes('Manoj'));
+  // Daily chat uses that student's name too.
+  assert.ok(dailyChatReply('what is my name', { ...ctx, candidateName: 'Priya Sharma' }, 0).includes('Priya'));
+  assert.ok(dailyChatReply('nice to meet you', { ...ctx, candidateName: 'Priya Sharma' }, 0).includes('Priya'));
+});
+
+test('no usable name -> Ananya uses no name, never a placeholder/email', () => {
+  for (const bad of ['', null, undefined, 'Learner', 'Student', 'priya.sharma@gmail.com', 'priya123']) {
+    assert.equal(spokenFirstName(bad), '', String(bad));
+  }
+  const r = conversationReply('greeting', { ...ctx, candidateName: 'Learner' });
+  assert.ok(r.startsWith('Hi, how are you?'));
+  assert.ok(dailyChatReply('what is my name', ctx, 0).includes('not told me your name'));
+});
+
+test('name resolution: profile first, resume fallback, placeholders skipped', () => {
+  assert.equal(resolveCandidateName('Priya Sharma', 'Arjun Verma'), 'Priya');
+  assert.equal(resolveCandidateName('', 'Learner', 'x@y.com', 'Kavya Reddy'), 'Kavya');
+  assert.equal(resolveCandidateName('', '', ''), '');
+  assert.equal(spokenFirstName('SARABU MANOJ KUMAR'), 'Manoj');
+  assert.equal(spokenFirstName('Dr. Priya Sharma'), 'Priya');
+});
+
+test('resume name extraction is conservative', () => {
+  assert.equal(extractResumeName('Priya Sharma\npriya@gmail.com\nSkills\nPython'), 'Priya Sharma');
+  assert.equal(extractResumeName('SARABU MANOJ KUMAR\nAI Engineer\nSkills'), 'Sarabu Manoj Kumar');
+  assert.equal(extractResumeName('Name: Kavya Reddy\nEducation'), 'Kavya Reddy');
+  assert.equal(extractResumeName('Resume\nSkills\nPython React'), '');
+  assert.equal(extractResumeName(''), '');
+});
+
+test('stated name in chat is learned, feelings are not names', () => {
+  assert.equal(extractStatedName('my name is Priya'), 'Priya');
+  assert.equal(extractStatedName('call me Arjun'), 'Arjun');
+  assert.equal(extractStatedName('I am Priya'), 'Priya');
+  assert.equal(extractStatedName('I am nervous'), '');
+  assert.equal(extractStatedName('I am from Hyderabad and I built a project'), '');
+  assert.ok(dailyChatReply('my name is Priya', ctx, 0).includes('Nice to meet you, Priya'));
+});
+
+test('LLM prompt carries actual name; wrong-name reply rejected', () => {
+  const p = buildAnanyaPrompt('hello', ctx.question, [], 'Priya');
+  assert.ok(p.includes("candidate's name is Priya"));
+  assert.ok(p.includes('Never call them by any other name'));
+  assert.ok(buildAnanyaPrompt('hello', ctx.question, [], '').includes('Do not invent'));
+  assert.equal(safeAnanyaReply('Hi Manoj, how are you? Let us continue.', ctx.question, 'Priya'), null);
+  assert.equal(safeAnanyaReply('Hi Manoj, how are you? Let us continue.', ctx.question, ''), null);
+  assert.ok(safeAnanyaReply('Hi Priya, how are you? Let us continue.', ctx.question, 'Priya'));
+});
+
+test('page wiring: dynamic name sources + editable call-name', () => {
+  const s = fs.readFileSync(new URL('../src/pages/dashboard/AiInterviewerPage.tsx', import.meta.url), 'utf8');
+  assert.ok(s.includes('userProfile?.fullName'));
+  assert.ok(s.includes('extractResumeName(resumeText)'));
+  assert.ok(s.includes('Ananya will call you'));
+  assert.ok(s.includes('callNameEdit'));
+  assert.ok(s.includes('extractStatedName(transcript)'));
+  assert.ok(!s.includes("candidateName = userProfile?.name || user?.displayName"));
+});
