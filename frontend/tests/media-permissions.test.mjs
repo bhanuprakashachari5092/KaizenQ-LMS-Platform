@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const { constraintAttempts, classifyMediaError, requestMediaWithFallback } = await import('../src/services/mediaPermissions.ts');
+const fakeStream=(kind)=>({getTracks:()=>[{}],getVideoTracks:()=>kind==='video'?[{}]:[],getAudioTracks:()=>kind==='audio'?[{}]:[]});
+test('granted first attempt',async()=>{let n=0;const r=await requestMediaWithFallback('video',async()=>{n++;return fakeStream('video')});assert.ok(r.stream);assert.equal(n,1)});
+test('denied does not loop',async()=>{let n=0;const r=await requestMediaWithFallback('audio',async()=>{n++;throw{name:'NotAllowedError'}});assert.equal(r.failure.kind,'denied');assert.equal(n,1)});
+test('overconstrained falls back to loose constraints',async()=>{let n=0;const r=await requestMediaWithFallback('video',async(c)=>{n++;if(n<3)throw{name:'OverconstrainedError'};assert.equal(c.video,true);return fakeStream('video')});assert.ok(r.stream);assert.equal(n,3)});
+test('no device after fallbacks',async()=>{const r=await requestMediaWithFallback('audio',async()=>{throw{name:'NotFoundError'}});assert.equal(r.failure.kind,'no-device')});
+test('busy and insecure classified',()=>{assert.equal(classifyMediaError({name:'NotReadableError'}).kind,'busy');assert.equal(classifyMediaError({name:'SecurityError'},false).kind,'insecure')});
+test('constraints use ideal not exact',()=>{assert.ok(!JSON.stringify(constraintAttempts('video')).includes('exact'));assert.ok(!JSON.stringify(constraintAttempts('audio')).includes('exact'))});
+test('vercel permissions policy allows self, not empty',()=>{for(const f of ['../../vercel.json','../vercel.json']){const s=fs.readFileSync(new URL(f,import.meta.url),'utf8');assert.ok(s.includes('camera=(self), microphone=(self), geolocation=(self)'));assert.ok(!s.includes('camera=()'))}});
+test('page has one enable button and query hint only',()=>{const s=fs.readFileSync(new URL('../src/pages/dashboard/AiInterviewerPage.tsx',import.meta.url),'utf8');assert.ok(s.includes('Enable camera'));assert.ok(s.includes('Query is only a hint'));assert.ok(s.includes('Location optional'))});

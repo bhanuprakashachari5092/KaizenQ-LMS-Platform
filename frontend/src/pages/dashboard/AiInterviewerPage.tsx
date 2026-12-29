@@ -9,6 +9,7 @@ import {
   type AnswerScore, type InterviewLevel, type InterviewQuestion, type InterviewRole,
 } from '@/services/aiInterviewer';
 import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
+import { requestMediaWithFallback } from '@/services/mediaPermissions';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
 // tiles, bottom control bar, captions, side panel), original KaizenQ
@@ -279,6 +280,8 @@ export const AiInterviewerPage: React.FC = () => {
   const [micLevel, setMicLevel] = useState(0);
   const [locationText, setLocationText] = useState('');
   const [locPerm, setLocPerm] = useState<PermState>('idle');
+  const [camNote, setCamNote] = useState('');
+  const [micNote, setMicNote] = useState('');
   // Anti-cheat: tab switch / camera off -> warning + 4:00 countdown.
   const [violations, setViolations] = useState(0);
   const [warning, setWarning] = useState<{ reason: string; secondsLeft: number } | null>(null);
@@ -372,15 +375,14 @@ export const AiInterviewerPage: React.FC = () => {
         .then((status) => {
           if (!alive) return;
           const sync = () => {
+            // Query is only a hint (Permissions-Policy/header or stale
+            // state can report denied). Never stick UI at Blocked from
+            // query alone; a user tap always tries getUserMedia.
             if (status.state === 'granted') { apply('granted'); retry?.(); }
-            else if (status.state === 'denied') apply('denied');
             else apply('prompt');
           };
           status.onchange = sync;
-          // Only reflect a remembered denial/prompt before first tap;
-          // never auto-start camera/mic without a user tap.
-          if (status.state === 'denied') apply('denied');
-          else if (status.state === 'prompt') apply('prompt');
+          if (status.state === 'prompt' || status.state === 'denied') apply('prompt');
         })
         .catch(() => undefined);
     };
@@ -389,6 +391,20 @@ export const AiInterviewerPage: React.FC = () => {
     watch('geolocation', setLocPerm);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Returning from Chrome site settings: clear stale Blocked so Retry
+  // is a fresh getUserMedia attempt, and auto-retry granted devices.
+  useEffect(() => {
+    const recheck = () => {
+      if (document.hidden) return;
+      setCamPerm((v) => (v === 'denied' ? 'prompt' : v));
+      setMicPerm((v) => (v === 'denied' ? 'prompt' : v));
+      setLocPerm((v) => (v === 'denied' ? 'prompt' : v));
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => { window.removeEventListener('focus', recheck); document.removeEventListener('visibilitychange', recheck); };
   }, []);
 
   // Attach stream to self-view whenever camera turns on / stage changes.
@@ -481,39 +497,49 @@ export const AiInterviewerPage: React.FC = () => {
   // get mic (mic-only mode), and a blocked mic must not kill the camera.
   // Combined getUserMedia({video,audio}) fails as a whole if either fails.
   const requestOne = async (kind: 'video' | 'audio'): Promise<boolean> => {
+    if (!window.isSecureContext) {
+      const msg = 'Camera/mic need HTTPS. Open https://www.kaizenq.in/dashboard/ai-interviewer';
+      if (kind === 'video') { setCamPerm('denied'); setCamNote(msg); } else { setMicPerm('denied'); setMicNote(msg); }
+      return false;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
-      if (kind === 'video') setCamPerm('unsupported'); else setMicPerm('unsupported');
+      if (kind === 'video') { setCamPerm('unsupported'); setCamNote('Camera not supported in this browser. Use Chrome.'); }
+      else { setMicPerm('unsupported'); setMicNote('Microphone not supported in this browser. Use Chrome or type answers.'); }
       return false;
     }
-    if (kind === 'video') setCamPerm('requesting'); else setMicPerm('requesting');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(
-        kind === 'video' ? { video: { facingMode: 'user' }, audio: false } : { video: false, audio: true },
-      );
-      if (!streamRef.current) streamRef.current = new MediaStream();
-      stream.getTracks().forEach((track) => {
-        streamRef.current!.getTracks().filter((x) => x.kind === track.kind)
-          .forEach((x) => { x.stop(); streamRef.current!.removeTrack(x); });
-        streamRef.current!.addTrack(track);
-      });
-      if (kind === 'video') { setCamPerm('granted'); setCameraOn(true); }
-      else { setMicPerm('granted'); setMicOn(true); startMicLevel(streamRef.current); }
-      if (videoRef.current && streamRef.current) {
-        videoRef.current.srcObject = streamRef.current;
-        void videoRef.current.play().catch(() => undefined);
-      }
-      watchCameraTrack(streamRef.current);
-      return true;
-    } catch (err) {
-      // NotAllowedError = user/Chrome blocked it (remembered denial:
-      // browser will NOT show a prompt again until site settings change).
-      // NotFoundError = no such device (camera-less laptop -> mic-only).
-      const name = (err as { name?: string })?.name || '';
-      const noDevice = name === 'NotFoundError' || name === 'OverconstrainedError';
-      if (kind === 'video') { setCamPerm(noDevice ? 'unsupported' : 'denied'); setCameraOn(false); }
-      else { setMicPerm(noDevice ? 'unsupported' : 'denied'); setMicOn(false); }
+    if (kind === 'video') { setCamPerm('requesting'); setCamNote(''); } else { setMicPerm('requesting'); setMicNote(''); }
+    const { stream, failure } = await requestMediaWithFallback(
+      kind,
+      (c) => navigator.mediaDevices.getUserMedia(c),
+      window.isSecureContext,
+    );
+    if (!stream) {
+      const state: PermState = failure?.kind === 'no-device' || failure?.kind === 'unsupported' ? 'unsupported' : 'denied';
+      const note = failure?.kind === 'denied'
+        ? 'Chrome blocked this site. Tap tune/lock icon beside address bar → Permissions → Camera/Microphone → Allow, then tap Retry.'
+        : failure?.message || 'Could not start device. Tap Retry.';
+      if (kind === 'video') { setCamPerm(state); setCameraOn(false); setCamNote(note); }
+      else { setMicPerm(state); setMicOn(false); setMicNote(note); }
       return false;
     }
+    if (!streamRef.current) streamRef.current = new MediaStream();
+    stream.getTracks().forEach((track) => {
+      streamRef.current!.getTracks().filter((x) => x.kind === track.kind)
+        .forEach((x) => { x.stop(); streamRef.current!.removeTrack(x); });
+      streamRef.current!.addTrack(track);
+      track.onended = () => {
+        if (track.kind === 'video') { setCameraOn(false); setCamPerm('prompt'); }
+        else { setMicOn(false); setMicPerm('prompt'); }
+      };
+    });
+    if (kind === 'video') { setCamPerm('granted'); setCameraOn(true); setCamNote(''); }
+    else { setMicPerm('granted'); setMicOn(true); setMicNote(''); startMicLevel(streamRef.current); }
+    if (videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => undefined);
+    }
+    watchCameraTrack(streamRef.current);
+    return true;
   };
   requestOneRef.current = requestOne;
   const requestMedia = async (wantVideo: boolean, wantAudio: boolean) => {
@@ -801,7 +827,7 @@ export const AiInterviewerPage: React.FC = () => {
       )}
     </div>
   );
-  const anyPermDenied = camPerm === 'denied' || micPerm === 'denied' || locPerm === 'denied';
+  const anyPermDenied = camPerm === 'denied' || micPerm === 'denied';
 
   const selfTile = (small: boolean) => (
     <div className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-100 via-sky-50 to-slate-200 ring-1 ring-slate-200 dark:from-zinc-800 dark:via-zinc-800 dark:to-zinc-900 dark:ring-zinc-700 ${small ? 'h-full w-full' : 'aspect-video w-full'}`}>
@@ -889,11 +915,20 @@ export const AiInterviewerPage: React.FC = () => {
               {selfTile(false)}
               {controlBar}
               <div className="rounded-2xl border border-slate-200 bg-white px-4 py-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+                {(camPerm !== 'granted' || micPerm !== 'granted') && (
+                  <button type="button" onClick={() => void requestMedia(camPerm !== 'granted', micPerm !== 'granted')}
+                    className="my-3 min-h-12 w-full touch-manipulation rounded-full bg-indigo-600 px-4 py-3 text-sm font-extrabold text-white hover:bg-indigo-500">
+                    Enable camera &amp; mic
+                  </button>
+                )}
                 <div className="divide-y divide-slate-100 dark:divide-zinc-800">
                   {permRow(<Video size={17} />, 'Camera', camPerm, () => void requestOne('video'))}
+                  {camNote && <p className="py-2 text-xs leading-relaxed text-red-600 dark:text-red-400">{camNote}</p>}
                   {permRow(<Mic size={17} />, 'Microphone', micPerm, () => void requestOne('audio'))}
+                  {micNote && <p className="py-2 text-xs leading-relaxed text-red-600 dark:text-red-400">{micNote}</p>}
                   {permRow(<MapPin size={17} />, 'Location', locPerm, requestLocation, true)}
                 </div>
+                <p className="py-2 text-xs text-slate-500 dark:text-zinc-400">Location optional — interview works without it.</p>
                 {anyPermDenied && (
                   <p className="border-t border-slate-100 py-2.5 text-xs leading-relaxed text-slate-600 dark:border-zinc-800 dark:text-zinc-400">
                     Blocked in Chrome? Tap the tune/lock icon beside the address bar → <b>Permissions</b> → set to <b>Allow</b>, then tap Retry.{' '}
