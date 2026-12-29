@@ -12,14 +12,14 @@ train_kaizenq_llm.py). Gemini remains only for uncovered questions.
 No secrets, no network calls in this module.
 """
 from __future__ import annotations
-import json, logging, os, threading
+import json, logging, os, re, threading
 from pathlib import Path
 from typing import Any
 
 _log = logging.getLogger("kaizenq.local_rag")
 _index = None
 _lock = threading.Lock()
-_stats = {"chunks": 0, "courses": 0, "kb_entries": 0, "engine": "kaizenq-llm-rag-v1", "vector": {}}
+_stats = {"chunks": 0, "courses": 0, "kb_entries": 0, "engine": "kaizenq-llm-rag-v4", "vector": {}}
 
 def _load_chunks() -> list[dict]:
     here = Path(__file__).resolve().parent
@@ -85,12 +85,55 @@ def local_rag_stats() -> dict[str, Any]:
         _log.exception("index build failed")
     return dict(_stats)
 
+_GREETING = re.compile(r"^((hi|hello|hey|namaste|good (morning|afternoon|evening))[\s,]+)?(hi|hello|hey|namaste|good (morning|afternoon|evening)|bagunnava|bagunnara|ela unnav\w*|how are you|thinnava|tinnava)[\s!?.]*$", re.I)
+_LIVE_DATA = re.compile(r"\b(today|live|latest|current)\b.*\b(score|news|weather|price|match|stock)\b|\b(score|news|weather|price)\b.*\b(today|live|now)\b", re.I)
+_FOLLOWUP = re.compile(r"^(explain (more|simply|again)|more|why|how|example|give (an )?example|in simple words|artham kaledu|cheppu|continue)[\s!?.]*$", re.I)
+
+def _human_reply(question: str, language_style: str) -> dict | None:
+    """Human small-talk + honest live-data refusal. Without this, "hello
+    how are you" retrieved a React 'Hello' lesson and "cricket score
+    today" retrieved a statistics lesson (live audit 2026-12-29)."""
+    q = question.strip()
+    if _GREETING.match(q):
+        telugu = language_style in ("simple_telugu_mix", "te") or re.search(r"bagun|ela unnav|thinnava|tinnava", q, re.I)
+        ans = ("Nenu bagunnanu, thank you for asking. Meeru ela unnaru? "
+               "Eeroju em nerchukundam? Oka topic cheppandi, simple ga explain chestanu."
+               if telugu else
+               "I am doing well, thank you for asking. How are you? "
+               "What shall we learn today? Tell me a topic and I will explain it simply.")
+        return {"success": True, "answer": ans, "provider": "kaizenq-llm-rag-v4",
+                "mode": "tutor", "sources": [], "grounded": False, "source_count": 0}
+    if _LIVE_DATA.search(q):
+        return {"success": True,
+                "answer": ("I do not have live data like today's score, news or weather, "
+                           "so I will not guess. I can teach you any KaizenQ course topic "
+                           "with sources — ask me about a lesson or concept."),
+                "provider": "kaizenq-llm-rag-v4", "mode": "tutor", "sources": [],
+                "grounded": False, "source_count": 0}
+    return None
+
+def _with_history(question: str, req: Any) -> str:
+    """Follow-ups ("explain more", "example?") inherit the last student
+    topic, so multi-turn conversation works like a human tutor."""
+    if not _FOLLOWUP.match(question.strip()):
+        return question
+    for h in reversed(getattr(req, "history", []) or []):
+        role = h.get("role") if isinstance(h, dict) else getattr(h, "role", "")
+        text = h.get("text") if isinstance(h, dict) else getattr(h, "text", "")
+        if role == "user" and text and not _FOLLOWUP.match(str(text).strip()):
+            return f"{text} — {question}"
+    return question
+
 def local_rag_answer(req: Any) -> dict[str, Any] | None:
     """Grounded cited answer from KaizenQ data, or None on no match.
     Study-tool JSON requests return None for the LLM/frontend fallback."""
     question = str(getattr(req, "question", "") or "").strip()
     if not question or "ONLY valid JSON" in question:
         return None
+    human = _human_reply(question, str(getattr(req, "language_style", "english") or "english"))
+    if human:
+        return human
+    question = _with_history(question, req)
     from kaizenq_llm.corpus import clean
     from kaizenq_llm.rag import compose_answer
     idx = get_index()

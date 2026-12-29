@@ -362,6 +362,9 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     return say([`Nice to meet you too${name ? `, ${name}` : ''}. I am happy we are practising together.`]);
   if (has('what s up', 'whats up', 'sup', 'how is life', 'ela undi life'))
     return say([`All good here${name ? `, ${name}` : ''}, I am enjoying talking with you. How is your day going?`]);
+  if (has('avuna', 'nijama', 'really', 'inka cheppu', 'tell me more'))
+    return say([`Avunu${name ? `, ${name}` : ''}, nijame. Meeru free ga matladithe naaku santosham.`,
+      `Yes${name ? `, ${name}` : ''}, really. I like talking with you like this.`]);
   if (has('where are you', 'where are you now'))
     return say(['I am right here with you in KaizenQ, listening carefully like a real interviewer.']);
   return null;

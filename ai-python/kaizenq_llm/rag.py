@@ -1,4 +1,4 @@
-"""KaizenQ RAG v3 — hybrid retrieval over own course data.
+"""KaizenQ RAG v4 — hybrid retrieval over own course data.
 
 BM25 (exact terms) + TF-IDF cosine (topic match) + local vector index
 (semantic neighbours, see vector_index.py) -> reciprocal-rank fusion
@@ -27,6 +27,12 @@ SYNONYMS = {  # query expansion from KaizenQ teaching vocabulary
     "oop": ["object", "oriented"], "oops": ["object", "oriented"],
     "rag": ["retrieval", "augmented", "generation"], "gen": ["generative"], "llm": ["large", "language", "model"],
     "k8s": ["kubernetes"], "nlp": ["natural", "language", "processing"],
+    "cnn": ["convolutional", "neural", "network"], "rnn": ["recurrent", "neural", "network"],
+    "gan": ["generative", "adversarial", "network"], "api": ["application", "programming", "interface"],
+    "sql": ["structured", "query", "language"], "html": ["hypertext", "markup"],
+    "css": ["cascading", "style", "sheets"], "ui": ["user", "interface"],
+    "ux": ["user", "experience"], "aws": ["amazon", "web", "services"],
+    "devops": ["development", "operations", "ci", "cd"],
     # Indian-English spellings students actually type. DBMS normalisation
     # lessons are titled by normal form, so expand to those terms too.
     "normalisation": ["normalization", "1nf", "2nf", "3nf", "bcnf"],
@@ -84,6 +90,25 @@ def _edit_distance(a: str, b: str, cap: int) -> int:
         prev = cur
     return prev[-1]
 
+def _stem(t: str) -> str:
+    """Light suffix normalisation so learn/learning/learned and
+    model/models meet in the index. Applied to index and query alike;
+    short/technical tokens (css, sql, class) are left alone."""
+    if len(t) <= 4 or not t.isalpha():
+        return t
+    if t.endswith("ies") and len(t) > 5:
+        return t[:-3] + "y"
+    if t.endswith("ing") and len(t) > 6:
+        base = t[:-3]
+        return base[:-1] if len(base) > 3 and base[-1] == base[-2] else base
+    if t.endswith("ed") and len(t) > 5:
+        return t[:-2]
+    if t.endswith("es") and len(t) > 5 and not t.endswith("ss"):
+        return t[:-2]
+    if t.endswith("s") and not t.endswith(("ss", "us", "is")):
+        return t[:-1]
+    return t
+
 def tokens(text: str) -> list[str]:
     out = []
     for t in TOKEN.findall((text or "").lower()):
@@ -94,7 +119,7 @@ def tokens(text: str) -> list[str]:
             continue
         if t in STOP or (len(t) <= 2 and t not in SYNONYMS):
             continue
-        out.append(t)
+        out.append(_stem(t))
         out.extend(SYNONYMS.get(t, []))
     return out
 
@@ -186,6 +211,22 @@ class HybridIndex:
         if learn_concept:
             terms += ["machine", "learning", "training", "data",
                       "model", "patterns"]
+        # Intent/topic concept expansion: the fix for a problem is rarely
+        # in the same sentence as its definition ("how to reduce
+        # overfitting" -> regularisation/dropout/cross-validation).
+        CONCEPTS = [
+            ({"overfit", "overfitting"}, {"reduce", "avoid", "prevent", "fix", "control"},
+             ["regularisation", "regularization", "dropout", "cross", "validation", "more", "data"]),
+            ({"attention"}, {"transformer", "mechanism", "work", "works"},
+             ["query", "key", "value", "token", "weight"]),
+            ({"rag"}, {"improve", "better", "quality", "accuracy"},
+             ["hybrid", "search", "reranking", "chunking", "evaluation", "retrieval"]),
+            ({"interview"}, {"prepare", "preparation", "tips"},
+             ["practice", "project", "example", "confidence"]),
+        ]
+        for topic, intent_words, extra in CONCEPTS:
+            if qset & topic and qset & intent_words:
+                terms += extra
         if not terms or not self.chunks:
             return []
         cand: set[int] = set()
@@ -580,6 +621,18 @@ def _best_sentences(question: str, chunks: list[dict], limit: int = 5):
             # Comparison questions need sentences covering both sides.
             if len(terms) >= 2 and hits >= 2:
                 score += 2.0
+            # Intent markers: advantages/how-to/steps questions need
+            # sentences that actually carry that information.
+            qlow = question.lower()
+            if re.search(r"\b(advantage|benefit|why use|use case|application)s?\b", qlow) \
+                    and re.search(r"\b(advantage|benefit|helps|useful|used for|allows|improves)\b", low):
+                score += 4.0
+            if re.search(r"\b(disadvantage|limitation|drawback|problem)s?\b", qlow) \
+                    and re.search(r"\b(limitation|drawback|problem|risk|difficult|however)\b", low):
+                score += 4.0
+            if re.search(r"\b(how to|steps|reduce|avoid|prevent|fix|improve)\b", qlow) \
+                    and re.search(r"\b(use|add|apply|reduce|avoid|prevent|regularis|regulariz|dropout|validate|practice|first|then|step)\b", low):
+                score += 3.0
             if chunk.get("moduleTitle") == "Course overview" and not course_question:
                 score -= 8.0
             ranked.append((score, i, s, example_ok))
@@ -596,6 +649,13 @@ def _best_sentences(question: str, chunks: list[dict], limit: int = 5):
         if any(norm[:70] == prev[:70] or norm in prev or prev in norm
                for prev in seen):
             return False
+        # Near-duplicate definitions ("Overfitting is when a model
+        # memorises..." twice in different words) waste answer slots.
+        words = set(norm.split())
+        for prev in seen:
+            pw = set(prev.split())
+            if words and pw and len(words & pw) / len(words | pw) >= 0.72:
+                return False
         seen.append(norm); out.append((i, s))
         return True
 
@@ -619,6 +679,20 @@ def _best_sentences(question: str, chunks: list[dict], limit: int = 5):
                 for j, other in enumerate(sides):
                     if _mentions_side(pick[2], other):
                         covered.add(j)
+    # Multi-part questions ("what is X and how to reduce it") must answer
+    # every part: reserve a slot for the best sentence of each part.
+    parts = [p for p in re.split(r"\band\b|\?", question.lower()) if len(p.split()) >= 3]
+    if len(parts) >= 2 and not sides:
+        for part in parts[:3]:
+            if len(out) >= limit:
+                break
+            pterms = set(tokens(part))
+            if not pterms:
+                continue
+            best = next((e for e in ranked
+                         if any(t in e[2].lower() for t in pterms)), None)
+            if best:
+                take(best)
     for entry in ranked:
         if len(out) >= limit:
             break
@@ -699,5 +773,6 @@ def compose_answer(question: str, hits: list[tuple[float, dict]], mode: str = "t
             lines.append(f"\nNext step: open \"{top['lessonTitle']}\" in {top['courseTitle']} "
                          "and try one small example yourself.")
         lines.append("Check question: can you explain the first point in your own words?")
-    return {"success": True, "answer": "\n".join(lines), "provider": "kaizenq-llm-rag-v1",
-            "mode": mode, "sources": sources}
+    return {"success": True, "answer": "\n".join(lines), "provider": "kaizenq-llm-rag-v4",
+            "mode": mode, "sources": sources,
+            "grounded": bool(sentences), "source_count": len(sources)}
