@@ -277,15 +277,25 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
       'My name is Ananya. I am here to practise interviews with you, like a friendly senior.']);
   if (has('tell me about yourself', 'about yourself', 'introduce yourself'))
     return say(['I am Ananya from KaizenQ. I help students practise interviews, speak confidently, and improve step by step. I am friendly, so please talk freely with me.']);
-  if (has('bagunnava', 'bagunnara', 'ela unnav', 'ela unnaru', 'how are you doing', 'how is your day', 'how was your day'))
-    return say(['Nenu bagunnanu, thank you for asking. Meeru ela unnaru? Relax ga undandi.',
-      `I am doing very well, thank you${name ? `, ${name}` : ''}. Talking with students like you makes my day good.`]);
+  if (has('bagunnava', 'bagunnara', 'bagunava', 'ela unnav', 'ela unnavu', 'ela unnava',
+      'ela unnaru', 'how are you doing', 'how is your day', 'how was your day'))
+    return say([`Nenu bagunnanu${name ? `, ${name}` : ''}, thank you for asking. Meeru ela unnaru? Relax ga undandi.`,
+      `I am doing very well, thank you${name ? `, ${name}` : ''}. Talking with students like you makes my day good. Meeru bagunnara?`]);
+  if (has('eroju nee work emi', 'eroju nee work enti', 'ee roju nee work emi',
+      'eroju nee pani emi', 'eroju nee pani enti', 'nee work emi', 'nee work enti',
+      'mee work enti', 'nee pani enti', 'mee pani enti',
+      'today what is your work', 'what is your work today', 'your work today'))
+    return say([`Eeroju naa work meeru${name ? `, ${name}` : ''} — students tho matladatam, interview practice cheyinchadam, confidence penchadam. Mee preparation ela undi?`,
+      `Today my work is talking with you${name ? `, ${name}` : ''}, asking good questions and helping you answer confidently. That is my favourite work.`]);
   if (has('em chestunnav', 'em chestunnaru', 'what are you doing', 'what do you do'))
     return say(['I am talking with you and helping you practise your interview. That is my favourite work.',
       'Right now, I am listening to you carefully, like a real interviewer.']);
-  if (has('tinnava', 'tinnara', 'did you eat', 'have you eaten', 'lunch ayyinda', 'breakfast ayyinda'))
-    return say(['Ha ha, I am an AI interviewer, so I do not eat. But you please eat well before interviews, energy is important. Meeru tinnara?',
-      'I do not need food, but thank you for caring. Did you have your food properly today?']);
+  if (has('tinnava', 'thinnava', 'tinnara', 'thinnara', 'tinava', 'did you eat',
+      'have you eaten', 'lunch ayyinda', 'lunch chesava', 'breakfast ayyinda',
+      'breakfast chesava', 'tiffin ayyinda', 'tiffin chesava',
+      'dinner ayyinda', 'dinner chesava'))
+    return say([`Ha ha, nenu AI interviewer ni${name ? `, ${name}` : ''}, nenu tinanu. Kaani meeru baaga tinandi, interview ki energy kaavali. Meeru thinnara?`,
+      `I do not need food, but thank you for caring${name ? `, ${name}` : ''}. Did you have your food properly today?`]);
   if (has('i am hungry', 'hungry', 'aakali', 'akali'))
     return say(['Oh, please have some water and eat something after our practice. A fresh mind answers much better.']);
   if (has('i am tired', 'tired', 'alasipoya', 'sleepy', 'i want to sleep'))

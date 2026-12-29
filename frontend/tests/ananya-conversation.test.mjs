@@ -201,3 +201,32 @@ test('page wiring: dynamic name sources + editable call-name', () => {
   assert.ok(s.includes('extractStatedName(transcript)'));
   assert.ok(!s.includes("candidateName = userProfile?.name || user?.displayName"));
 });
+
+test('Manoj exact daily examples: bagunnava, thinnava, eroju nee work emi', () => {
+  const priya = { ...ctx, candidateName: 'Priya Sharma' };
+  const bagu = dailyChatReply('bagunnava', priya, 0);
+  assert.ok(bagu.includes('Nenu bagunnanu, Priya'), bagu);
+  assert.ok(!bagu.includes('Manoj'));
+  assert.ok(bagu.includes(ctx.question));
+  const thin = dailyChatReply('thinnava', priya, 0);
+  assert.ok(thin.includes('Priya') && thin.includes('Meeru thinnara'), thin);
+  assert.ok(!thin.includes('Manoj'));
+  assert.ok(dailyChatReply('tinnava', priya, 0));
+  const work = dailyChatReply('eroju nee work emi', priya, 0);
+  assert.ok(work.includes('Eeroju naa work meeru, Priya'), work);
+  assert.ok(work.includes('interview practice'));
+  assert.ok(!work.includes('Manoj'));
+  assert.ok(work.includes(ctx.question));
+  // Variants students actually say.
+  for (const said of ['bagunnava Ananya', 'ela unnavu', 'thinnara', 'tiffin ayyinda',
+    'eroju nee work enti', 'nee work emi', 'mee pani enti', 'what is your work today']) {
+    const r = dailyChatReply(said, priya, 1);
+    assert.ok(r && r.includes(ctx.question), said);
+  }
+  // Manoj himself, and no-name student: correct name / no name.
+  assert.ok(dailyChatReply('bagunnava', { ...ctx, candidateName: 'Sarabu Manoj Kumar' }, 0)
+    .includes('Nenu bagunnanu, Manoj'));
+  const noName = dailyChatReply('eroju nee work emi', ctx, 0);
+  assert.ok(noName.includes('Eeroju naa work meeru —'), noName);
+  assert.ok(!noName.includes('Manoj'));
+});
