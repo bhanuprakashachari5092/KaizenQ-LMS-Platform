@@ -651,40 +651,29 @@ export const AiInterviewerPage: React.FC = () => {
   const label = 'text-sm font-bold text-slate-800 dark:text-zinc-200';
   const inputCls = 'mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-slate-600 dark:text-zinc-500 dark:focus:ring-indigo-950';
 
-  const permHelp = (kind: string, retry: () => void) => (
-    <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
-      <b>{kind} is blocked in Chrome</b> — the button is working, but Chrome
-      remembers the block and will not ask again until you allow it:
-      <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-        <li>Tap the tune/lock icon at the left of the address bar (top of Chrome).</li>
-        <li>Tap <b>Permissions</b>.</li>
-        <li>Set <b>{kind}</b> to <b>Allow</b>.</li>
-        <li>Come back here and tap <b>Retry {kind.toLowerCase()}</b> below (or reload the page).</li>
-      </ol>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" onClick={retry}
-          className="min-h-11 touch-manipulation rounded-full bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-500">
-          Retry {kind.toLowerCase()}
+  const permStatus = (state: PermState) =>
+    state === 'granted' ? 'Allowed' : state === 'denied' ? 'Blocked'
+    : state === 'requesting' ? 'Asking…' : state === 'unsupported' ? 'No device'
+    : 'Not allowed yet';
+  const permRow = (icon: React.ReactNode, label: string, state: PermState, action: () => void, optional = false) => (
+    <div className="flex items-center gap-3 py-2">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-bold text-slate-800 dark:text-zinc-100">{label}{optional && <span className="font-medium text-slate-500 dark:text-zinc-400"> (optional)</span>}</span>
+        <span className={`flex items-center gap-1.5 text-xs font-semibold ${state === 'granted' ? 'text-emerald-600 dark:text-emerald-400' : state === 'denied' ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-zinc-400'}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${state === 'granted' ? 'bg-emerald-500' : state === 'denied' ? 'bg-red-500' : 'bg-slate-300 dark:bg-zinc-600'}`} />
+          {permStatus(state)}
+        </span>
+      </span>
+      {state !== 'unsupported' && (
+        <button type="button" onClick={action} disabled={state === 'granted' || state === 'requesting'}
+          className={`min-h-11 shrink-0 touch-manipulation rounded-full px-4 py-2 text-sm font-bold transition disabled:opacity-100 ${state === 'granted' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60'}`}>
+          {state === 'granted' ? 'Allowed ✓' : state === 'denied' ? 'Retry' : state === 'requesting' ? 'Asking…' : 'Allow'}
         </button>
-        <button type="button" onClick={() => window.location.reload()}
-          className="min-h-11 touch-manipulation rounded-full bg-white px-4 py-2 text-xs font-bold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100 dark:bg-zinc-800 dark:text-amber-200">
-          Reload page
-        </button>
-      </div>
-      <p className="mt-1">Interview still works without it — you can type answers.</p>
+      )}
     </div>
   );
-  const permChip = (label: string, state: PermState) => (
-    <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ${
-      state === 'granted' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
-      : state === 'denied' ? 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/40 dark:text-red-300'
-      : state === 'requesting' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300'
-      : 'bg-slate-100 text-slate-600 ring-slate-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'}`}>
-      {label}: {state === 'granted' ? 'Allowed ✓' : state === 'denied' ? 'Blocked'
-        : state === 'requesting' ? 'Asking browser…' : state === 'unsupported' ? 'No device'
-        : state === 'prompt' ? 'Tap Allow below' : 'Not asked yet'}
-    </span>
-  );
+  const anyPermDenied = camPerm === 'denied' || micPerm === 'denied' || locPerm === 'denied';
 
   const selfTile = (small: boolean) => (
     <div className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-100 via-sky-50 to-slate-200 ring-1 ring-slate-200 dark:from-zinc-800 dark:via-zinc-800 dark:to-zinc-900 dark:ring-zinc-700 ${small ? 'h-full w-full' : 'aspect-video w-full'}`}>
@@ -771,57 +760,30 @@ export const AiInterviewerPage: React.FC = () => {
             <div>
               {selfTile(false)}
               {controlBar}
-              <div className="space-y-2 text-sm">
-                <div className="relative z-10 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void requestOne('video')}
-                    disabled={camPerm === 'requesting'}
-                    className="flex min-h-12 touch-manipulation items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60">
-                    <Video size={16} /> {camPerm === 'requesting' ? 'Asking…' : 'Allow camera'}
-                  </button>
-                  <button type="button" onClick={() => void requestOne('audio')}
-                    disabled={micPerm === 'requesting'}
-                    className="flex min-h-12 touch-manipulation items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60">
-                    <Mic size={16} /> {micPerm === 'requesting' ? 'Asking…' : 'Allow microphone'}
-                  </button>
-                  <button type="button" onClick={requestLocation}
-                    disabled={locPerm === 'requesting'}
-                    className="flex min-h-12 touch-manipulation items-center gap-1 rounded-full bg-slate-100 px-4 py-2 text-sm font-bold text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 disabled:opacity-60 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700 dark:hover:bg-zinc-700">
-                    <MapPin size={15} /> {locPerm === 'requesting' ? 'Asking…' : 'Share location (optional)'}
-                  </button>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="divide-y divide-slate-100 dark:divide-zinc-800">
+                  {permRow(<Video size={17} />, 'Camera', camPerm, () => void requestOne('video'))}
+                  {permRow(<Mic size={17} />, 'Microphone', micPerm, () => void requestOne('audio'))}
+                  {permRow(<MapPin size={17} />, 'Location', locPerm, requestLocation, true)}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {permChip('Camera', camPerm)}
-                  {permChip('Microphone', micPerm)}
-                  {permChip('Location', locPerm)}
-                </div>
-                {camPerm === 'denied' && permHelp('Camera', () => void requestOne('video'))}
+                {anyPermDenied && (
+                  <p className="border-t border-slate-100 py-2.5 text-xs leading-relaxed text-slate-600 dark:border-zinc-800 dark:text-zinc-400">
+                    Blocked in Chrome? Tap the tune/lock icon beside the address bar → <b>Permissions</b> → set to <b>Allow</b>, then tap Retry.{' '}
+                    <button type="button" onClick={() => window.location.reload()} className="font-bold text-indigo-600 underline dark:text-indigo-300">Reload page</button>
+                  </p>
+                )}
                 {micOnlyMode && (
-                  <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 ring-1 ring-slate-200 dark:bg-zinc-800 dark:text-slate-700 dark:text-zinc-300 dark:ring-zinc-700">
-                    <b>Mic-only mode:</b> No camera on this device, no problem.
-                    Interview continues with voice + typing. Tab-switch rule still applies.
-                    This will be noted in your result.
+                  <p className="border-t border-slate-100 py-2.5 text-xs text-slate-600 dark:border-zinc-800 dark:text-zinc-400">
+                    <b>Mic-only mode:</b> no camera on this device — interview continues with voice + typing, noted in your result.
                   </p>
                 )}
-                {micPerm === 'denied' && permHelp('Microphone', () => void requestOne('audio'))}
-                {locPerm === 'denied' && permHelp('Location', requestLocation)}
-                {locPerm === 'granted' && (
-                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                    Location shown only to you on this screen. Not uploaded, not stored.
-                  </p>
-                )}
-                <p className="text-xs text-slate-600 dark:text-zinc-500">
-                  Camera, mic and location stay on your device. Nothing is recorded or uploaded.
-                  Camera is off until you turn it on. The interview runs locally in your
-                  browser — resume, voice and scoring use no server, so it stays light and private.
-                </p>
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
-                  <b>Interview rules:</b> Keep this tab open and camera on during the interview.
-                  If you switch tabs or turn camera off, a warning starts with a 4:00 countdown.
-                  Come back / turn camera on within 4 minutes to auto-continue.
-                  If not, the interview auto-quits and is marked incomplete.
-                  Violations are counted in your final report.
-                </div>
               </div>
+              <p className="mt-2 px-1 text-xs text-slate-500 dark:text-zinc-500">
+                Camera, mic and location stay on your device — nothing is recorded or uploaded.
+              </p>
+              <p className="mt-1 px-1 text-xs text-slate-500 dark:text-zinc-500">
+                <b className="text-slate-600 dark:text-zinc-400">Rules:</b> tab switch or camera off pauses the interview with a 4:00 countdown; return in time to continue, else it auto-quits incomplete.
+              </p>
             </div>
 
             <div className={`${card} space-y-4`}>
