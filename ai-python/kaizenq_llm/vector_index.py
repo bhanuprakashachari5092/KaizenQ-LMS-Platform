@@ -24,7 +24,7 @@ otherwise it is built in-process from the chunks (about a second
 for ~5k chunks) and cached for the life of the process.
 """
 from __future__ import annotations
-import gzip, json, math
+import gzip, heapq, json, math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,7 @@ class LocalVectorIndex:
             self.vectors.append(vec)
             for t in vec:
                 self.postings[t].append(i)
+        self.postings = {t: tuple(ids) for t, ids in self.postings.items()}
         self.neighbours: dict[str, list[tuple[str, float]]] = (
             {t: [(n, float(s)) for n, s in ns]
              for t, ns in neighbours.items()}
@@ -109,11 +110,15 @@ class LocalVectorIndex:
         """Cosine similarity of the expanded query vector, by chunk id."""
         qv = self.query_vector(terms)
         scores: dict[int, float] = defaultdict(float)
+        vectors, postings = self.vectors, self.postings
         for t, qw in qv.items():
-            for i in self.postings.get(t, []):
-                scores[i] += qw * self.vectors[i].get(t, 0.0)
+            for i in postings.get(t, ()):
+                scores[i] += qw * vectors[i].get(t, 0.0)
         if len(scores) > top_n:
-            keep = sorted(scores.items(), key=lambda kv: -kv[1])[:top_n]
+            # nlargest instead of a full sort; chunk index breaks ties
+            # so results are identical run to run.
+            keep = heapq.nlargest(top_n, scores.items(),
+                                  key=lambda kv: (kv[1], -kv[0]))
             return dict(keep)
         return dict(scores)
 

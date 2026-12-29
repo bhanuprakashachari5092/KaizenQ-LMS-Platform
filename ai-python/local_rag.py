@@ -112,6 +112,15 @@ def _human_reply(question: str, language_style: str) -> dict | None:
                 "grounded": False, "source_count": 0}
     return None
 
+def human_reply(question: str, language_style: str = "english") -> dict | None:
+    """Public fast path for small-talk / live-data honesty.
+
+    main.py calls this before quota, cache and the compute gate so a
+    greeting never queues behind CPU-heavy searches (2026-12-29 audit:
+    a greeting timed out at 60s behind repeated ML questions)."""
+    return _human_reply(question, language_style)
+
+
 def _with_history(question: str, req: Any) -> str:
     """Follow-ups ("explain more", "example?") inherit the last student
     topic, so multi-turn conversation works like a human tutor."""

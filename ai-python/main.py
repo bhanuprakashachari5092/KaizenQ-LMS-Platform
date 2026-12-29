@@ -24,10 +24,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from azure_tts import AzureTtsError, azure_configured, azure_voice, synthesize as azure_synthesize
 from coupons import CouponRateLimiter, validate_coupon
-from local_rag import local_rag_answer, local_rag_stats
+from local_rag import human_reply, local_rag_answer, local_rag_stats
 from rag_tutor import firestore_db, generate_with_fallback, gemini_client, prewarm, rag_answer, rag_configured, student_context_text, trainer_system_prompt
-from tutor_guard import (cache_get, cache_key, cache_put, check_and_count_quota,
-                         client_ip, followups_for, record_usage, require_auth, verify_token)
+from tutor_guard import (cache_get, cache_key, cache_put, cache_stats,
+                         check_and_count_quota, client_ip, compute_slot,
+                         flight_acquire, flight_release, followups_for,
+                         record_usage, require_auth, verify_token)
 from course_generator import (
     LessonAction,
     clean_markdown_text,
@@ -71,8 +73,22 @@ async def timing_middleware(request: Request, call_next):
 
 
 @app.on_event("startup")
-def _startup_prewarm() -> None:
+async def _startup_prewarm() -> None:
+    # Sync endpoints run in anyio's threadpool (default 40). Cached/greeting
+    # replies are I/O-light, so 100 threads let ~1000 queued connections drain
+    # fast; CPU-heavy search stays bounded by the compute gate (default 2).
+    try:
+        import anyio
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 100
+    except Exception:
+        pass
     prewarm()  # Firestore + Gemini client ready before first student
+    # Build the local RAG index in the background too: otherwise the first
+    # student question (not /health) pays the full index build.
+    import threading
+
+    threading.Thread(target=local_rag_stats, daemon=True,
+                     name="rag-index-prewarm").start()
 
 app.add_middleware(
     CORSMiddleware,
@@ -151,6 +167,7 @@ def health() -> dict[str, Any]:
         "rag_configured": rag_configured(),
         "tutor_auth_required": require_auth(),
         "local_rag": local_rag_stats(),
+        "tutor_cache": cache_stats(),
         "razorpay_configured": bool(RAZORPAY_KEY_SECRET),
         "azure_tts_configured": azure_configured(),
     }
@@ -213,6 +230,10 @@ def check_tutor_rate_limit(request: Request) -> None:
         request.client.host if request.client else "anonymous"
     )
     now = time.monotonic()
+    if len(_tutor_buckets) > 10000:  # bound memory under many distinct IPs
+        for ip in [k for k, b in _tutor_buckets.items()
+                   if not b or b[-1] < now - 60.0]:
+            _tutor_buckets.pop(ip, None)
     bucket = _tutor_buckets[client_ip]
     cutoff = now - 60.0
     while bucket and bucket[0] < cutoff:
@@ -234,6 +255,15 @@ def ai_tutor(req: TutorRequest, request: Request) -> dict[str, Any]:
     if require_auth() and not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Please sign in to use the AI Tutor.")
+    # Small-talk / live-data honesty fast path: instant, deterministic, no
+    # quota, no cache, no compute slot -- a greeting must never queue
+    # behind searches (2026-12-29: greeting timed out at 60s).
+    human = human_reply(req.question, req.language_style)
+    if human:
+        human["mode"] = req.mode
+        human.setdefault("followups", followups_for(req, []))
+        human["cached"] = False
+        return human
     identity = f"uid:{user['uid']}" if user and user.get("uid") else f"ip:{client_ip(request)}"
     allowed, quota_remaining = check_and_count_quota(identity, bool(user))
     if not allowed:
@@ -241,19 +271,59 @@ def ai_tutor(req: TutorRequest, request: Request) -> dict[str, Any]:
                             detail="Daily AI Tutor limit reached. Please try again tomorrow.")
     ckey = cache_key(req)
     if ckey:
-        hit = cache_get(ckey)
+        hit = cache_get(ckey, req)
         if hit:
-            record_usage(identity, cached=True, provider=hit.get("provider", ""))
-            return {"success": True, "answer": hit["answer"], "provider": hit.get("provider", "gemini-rag"),
-                    "mode": req.mode, "sources": hit.get("sources", []),
-                    "followups": hit.get("followups") or followups_for(req, hit.get("sources")),
-                    "cached": True, "quota_remaining": quota_remaining}
-    result = _tutor_answer(req)
+            return _cached_response(req, hit, identity, quota_remaining)
+        # Singleflight: identical questions share one computation. The
+        # leader computes (and populates the memory cache); followers
+        # wait, then read memory only -- no Firestore stampede.
+        for _attempt in range(2):
+            leader, event = flight_acquire(ckey)
+            if leader:
+                try:
+                    # Re-check: another leader may have just finished.
+                    hit = cache_get(ckey, req, firestore=False)
+                    if hit:
+                        return _cached_response(req, hit, identity, quota_remaining)
+                    return _compute_and_cache(req, ckey, identity, quota_remaining)
+                finally:
+                    flight_release(ckey, event)
+            event.wait(timeout=float(os.getenv("TUTOR_QUEUE_TIMEOUT_S", "20")) + 25)
+            hit = cache_get(ckey, req, firestore=False)
+            if hit:
+                return _cached_response(req, hit, identity, quota_remaining)
+            # Leader produced nothing cacheable (or timed out): loop to
+            # try becoming the leader; bounded to 2 attempts.
+    return _compute_and_cache(req, ckey, identity, quota_remaining)
+
+
+def _cached_response(req: TutorRequest, hit: dict[str, Any], identity: str,
+                     quota_remaining: int) -> dict[str, Any]:
+    record_usage(identity, cached=True, provider=hit.get("provider", ""))
+    return {"success": True, "answer": hit["answer"],
+            "provider": hit.get("provider", "gemini-rag"),
+            "mode": req.mode, "sources": hit.get("sources", []),
+            "followups": hit.get("followups") or followups_for(req, hit.get("sources")),
+            "cached": True, "quota_remaining": quota_remaining}
+
+
+def _compute_and_cache(req: TutorRequest, ckey: str | None, identity: str,
+                       quota_remaining: int) -> dict[str, Any]:
+    # Bounded compute gate: at most TUTOR_MAX_CONCURRENT (default 2)
+    # CPU-heavy searches at once on the single free instance; the rest
+    # wait a bounded time, then get an honest 503 the frontend retries
+    # once, instead of every request timing out together at 60s.
+    with compute_slot() as acquired:
+        if not acquired:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="AI Tutor is busy with many students right now. Please try again in a few seconds.")
+        result = _tutor_answer(req)
     result.setdefault("followups", followups_for(req, result.get("sources")))
     result["cached"] = False
     result["quota_remaining"] = quota_remaining
     if ckey:
-        cache_put(ckey, result)
+        cache_put(ckey, result, req)
     record_usage(identity, cached=False, provider=str(result.get("provider", "")))
     return result
 

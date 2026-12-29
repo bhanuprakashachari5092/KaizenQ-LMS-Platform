@@ -143,9 +143,22 @@ class HybridIndex:
         n = max(1, len(chunks))
         self.avg_len = sum(c["_len"] for c in chunks) / n
         self.idf = {t: math.log(1 + (n - d + 0.5) / (d + 0.5)) for t, d in self.df.items()}
+        # Precompute everything search used to rebuild per candidate per
+        # query (2026-12-29 scale fix): term set for coverage (was
+        # set(c["_tf"]) for every scored chunk), title/context term sets
+        # for MMR bonuses (was re-tokenising titles every MMR round).
+        # Exact same values, computed once at index build.
+        self.postings = {t: tuple(ids) for t, ids in self.postings.items()}
         for c in chunks:  # TF-IDF vector norm
             c["_norm"] = math.sqrt(sum(( (1 + math.log(f)) * self.idf.get(t, 0)) ** 2
                                        for t, f in c["_tf"].items())) or 1.0
+            c["_tf_set"] = frozenset(c["_tf"])
+            c["_title_terms"] = frozenset(
+                tokens(c["lessonTitle"] + " " + c["courseTitle"]))
+            c["_context_terms"] = frozenset(tokens(
+                c["courseTitle"] + " " + c["courseSlug"].replace("-", " ")
+                + " " + c["moduleTitle"]))
+            c["_lesson_key"] = (c["courseSlug"], c["lessonTitle"])
         # Local vector index (2026-12-28): semantic neighbour expansion
         # so meaning-based questions match lessons that never use the
         # student's exact words. Packed neighbours load when present,
@@ -231,29 +244,37 @@ class HybridIndex:
             return []
         cand: set[int] = set()
         for t in set(terms):
-            cand.update(self.postings.get(t, []))
+            cand.update(self.postings.get(t, ()))
         vec_scores = self.vector.search(terms)
         cand.update(vec_scores)
         qtf = Counter(terms)
         qnorm = math.sqrt(sum(((1 + math.log(f)) * self.idf.get(t, 0)) ** 2
                               for t, f in qtf.items())) or 1.0
+        # Distinct terms with their multiplicity: identical scores to the
+        # old per-occurrence loop (duplicates from synonym/concept
+        # expansion still count), without re-looking-up idf/log per chunk.
+        term_data = [(t, count, self.idf.get(t, 0.0),
+                      (1 + math.log(count)) * self.idf.get(t, 0.0))
+                     for t, count in qtf.items()]
+        avg_len = self.avg_len
         scored = []
-        for i in cand:
+        for i in sorted(cand):  # sorted: deterministic tie-breaking
             c = self.chunks[i]
             if course_slug and c["courseSlug"] != course_slug:
                 continue
+            tf = c["_tf"]
+            len_factor = 1.2 * (0.25 + 0.75 * c["_len"] / avg_len)
             bm25 = cosine = 0.0
-            for t in terms:
-                f = c["_tf"].get(t, 0)
+            for t, count, idf, qweight in term_data:
+                f = tf.get(t, 0)
                 if not f:
                     continue
-                idf = self.idf.get(t, 0)
-                bm25 += idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * c["_len"] / self.avg_len))
-                cosine += ((1 + math.log(qtf[t])) * idf) * ((1 + math.log(f)) * idf)
+                bm25 += count * idf * (f * 2.2) / (f + len_factor)
+                cosine += count * qweight * ((1 + math.log(f)) * idf)
             cosine /= (qnorm * c["_norm"])
             vec = vec_scores.get(i, 0.0)
             if bm25 > 0 or vec >= 0.15:
-                scored.append((bm25, cosine, vec, c))
+                scored.append([bm25, cosine, vec, c, i, 0.0])
         if not scored:
             return []
         # Relevance guard: top chunk must cover most of the student's own
@@ -277,30 +298,34 @@ class HybridIndex:
             # more than a missing common word ("basics").
             weights = [max([self.idf.get(t, math.log(1 + len(self.chunks))) for t in g])
                        for g in groups]
-            def coverage(c):
-                ct = set(c["_tf"])
-                return sum(w for w, g in zip(weights, groups) if g & ct) / sum(weights)
+            total_weight = sum(weights)
+            # Coverage computed once per chunk against the precomputed
+            # term set (was: rebuild set(c["_tf"]) up to 3x per chunk).
+            for x in scored:
+                ct = x[3]["_tf_set"]
+                x[5] = sum(w for w, g in zip(weights, groups)
+                           if g & ct) / total_weight
             # Exact coverage as before, OR a strong semantic vector
             # match (meaning-based question, lesson uses other words).
             # Vector-only hits still need real cosine strength so stray
             # off-topic questions (cricket, biryani) stay no-match.
-            scored = [x for x in scored
-                      if coverage(x[3]) >= 0.65 or x[2] >= 0.22]
+            scored = [x for x in scored if x[5] >= 0.65 or x[2] >= 0.22]
             if not scored:
                 return []
-            if len(groups) <= 2 and max(coverage(x[3]) for x in scored) < 1.0 \
+            if len(groups) <= 2 and max(x[5] for x in scored) < 1.0 \
                     and max(x[2] for x in scored) < 0.30:
                 return []
-        # Reciprocal-rank fusion of the two rankings.
-        by_bm = sorted(scored, key=lambda x: x[0], reverse=True)
-        by_cos = sorted(scored, key=lambda x: x[1], reverse=True)
-        by_vec = sorted(scored, key=lambda x: x[2], reverse=True)
-        rank_bm = {id(c): r for r, (_, _, _, c) in enumerate(by_bm)}
-        rank_cos = {id(c): r for r, (_, _, _, c) in enumerate(by_cos)}
-        rank_vec = {id(c): r for r, (_, _, _, c) in enumerate(by_vec)}
-        fused = sorted(scored, key=lambda x: 1/(60+rank_bm[id(x[3])])
-                       + 1/(60+rank_cos[id(x[3])])
-                       + 1/(60+rank_vec[id(x[3])]), reverse=True)
+        # Reciprocal-rank fusion of the three rankings. Chunk index is
+        # the tie-breaker so equal scores rank identically every run.
+        by_bm = sorted(scored, key=lambda x: (-x[0], x[4]))
+        by_cos = sorted(scored, key=lambda x: (-x[1], x[4]))
+        by_vec = sorted(scored, key=lambda x: (-x[2], x[4]))
+        rank_bm = {x[4]: r for r, x in enumerate(by_bm)}
+        rank_cos = {x[4]: r for r, x in enumerate(by_cos)}
+        rank_vec = {x[4]: r for r, x in enumerate(by_vec)}
+        fused = sorted(scored, key=lambda x: (
+            -(1/(60+rank_bm[x[4]]) + 1/(60+rank_cos[x[4]])
+              + 1/(60+rank_vec[x[4]])), x[4]))
         best_bm = by_bm[0][0] or 1.0
         fused = [x for x in fused
                  if x[0] >= best_bm * 0.30 or x[2] >= 0.22][:30]
@@ -311,61 +336,57 @@ class HybridIndex:
         # (audit: SQL join cited the same lesson 4 times).
         qterms = set(terms)
         sides = _comparison_sides(question)
+        course_question = bool(re.search(
+            r"\b(course|learn in|curriculum|syllabus)\b", question.lower()))
+        # Per-candidate relevance parts that do not depend on what has
+        # been picked: compute once for the <=30 fused candidates, not
+        # once per MMR round (was: re-tokenising titles/context and
+        # re-scanning chunk text for comparison sides every round).
+        # Title bonus: a lesson *about* the topic beats a mention.
+        # Context bonus: "normalisation in DBMS" prefers the DBMS course.
+        # Overview penalty: course marketing is not a lesson answer.
+        # KB penalty: extra knowledge base supplements real lessons.
+        prepared = []
+        for bm, cos, vec, c, i, _cov in fused:
+            rel = bm / best_bm + cos + vec \
+                + 0.6 * len(qterms & c["_title_terms"]) / max(1, len(qterms)) \
+                + 0.5 * len(qterms & c["_context_terms"]) / max(1, len(qterms)) \
+                - (0.6 if c["moduleTitle"] == "Course overview"
+                   and not course_question else 0.0) \
+                - (0.45 if c["courseSlug"] == "kaizenq-knowledge-base" else 0.0)
+            mentions = tuple(_mentions_side(c["text"], side) for side in sides)
+            prepared.append([bm, vec, c, rel, mentions])
         picked: list[tuple[float, dict]] = []
-        picked_terms: list[set] = []
+        picked_terms: list[frozenset] = []
+        picked_sides: set[int] = set()
         lesson_counts: Counter = Counter()
-        while fused and len(picked) < top_k:
-            pool = [x for x in fused
-                    if lesson_counts[(x[3]["courseSlug"], x[3]["lessonTitle"])] < 2] or fused
+        while prepared and len(picked) < top_k:
+            pool = [x for x in prepared
+                    if lesson_counts[x[2]["_lesson_key"]] < 2] or prepared
             best, best_score = None, -1e9
-            for bm, cos, vec, c in pool:
-                title_terms = set(tokens(c["lessonTitle"] + " " + c["courseTitle"]))
-                title_bonus = 0.6 * len(qterms & title_terms) / max(1, len(qterms))
-                # Course-context boost: "normalisation in DBMS" must prefer
-                # the DBMS course over Data Analytics' scaling sense, and a
-                # module named after the topic ("Module 7: Normalization")
-                # beats a passing mention elsewhere.
-                context_terms = set(tokens(c["courseTitle"] + " " +
-                                           c["courseSlug"].replace("-", " ") +
-                                           " " + c["moduleTitle"]))
-                context_bonus = 0.5 * len(qterms & context_terms) / max(1, len(qterms))
-                # Course-overview chunks are marketing ("You will build
-                # skills in..."), not lesson answers. Push them down unless
-                # the student is asking about the course itself.
-                overview_penalty = 0.0
-                if c["moduleTitle"] == "Course overview" and \
-                        not re.search(r"\b(course|learn in|curriculum|syllabus)\b",
-                                      question.lower()):
-                    overview_penalty = 0.6
-                # Comparison coverage: keep picking until each side has a
-                # chunk (ML vs deep learning retrieved only deep-learning
-                # chunks, so the ML side could never be answered).
-                side_bonus = 0.0
-                for side in sides:
-                    if not any(_mentions_side(p[1]["text"], side) for p in picked) \
-                            and _mentions_side(c["text"], side):
-                        side_bonus = 0.8
-                        break
-                # Extra knowledge base is a supplement, not a lesson:
-                # real course material wins when both match, KB answers
-                # only where lessons are thin or missing (2026-12-28).
-                kb_penalty = 0.45 if c["courseSlug"] == "kaizenq-knowledge-base" else 0.0
-                # Vector cosine joins relevance; a vector-only hit gets
-                # an effective BM25 floor so local_rag's score gate and
-                # answer composition treat it as a real match.
-                rel = bm / best_bm + cos + vec + title_bonus \
-                    + context_bonus + side_bonus - overview_penalty \
-                    - kb_penalty
+            for entry in pool:
+                bm, vec, c, rel, mentions = entry
+                # Comparison coverage: keep picking until each side has
+                # a chunk (ML vs deep learning retrieved only
+                # deep-learning chunks, so the ML side was unanswerable).
+                side_bonus = 0.8 if any(
+                    mentions[s] and s not in picked_sides
+                    for s in range(len(sides))) else 0.0
+                ct = c["_tf_set"]
                 overlap = 0.0
-                ct = set(c["_tf"])
                 for pt in picked_terms:
                     overlap = max(overlap, len(ct & pt) / max(1, len(ct | pt)))
-                score = 0.75 * rel - 0.25 * overlap
+                # Vector-only hit gets an effective BM25 floor so
+                # local_rag's score gate treats it as a real match.
+                score = 0.75 * (rel + side_bonus) - 0.25 * overlap
                 if score > best_score:
-                    best, best_score = (max(bm, vec * 6), c), score
-            fused = [x for x in fused if x[3] is not best[1]]
-            picked.append(best); picked_terms.append(set(best[1]["_tf"]))
-            lesson_counts[(best[1]["courseSlug"], best[1]["lessonTitle"])] += 1
+                    best, best_score = entry, score
+            prepared = [x for x in prepared if x is not best]
+            bm, vec, c, _rel, mentions = best
+            picked.append((max(bm, vec * 6), c))
+            picked_terms.append(c["_tf_set"])
+            picked_sides.update(s for s in range(len(sides)) if mentions[s])
+            lesson_counts[c["_lesson_key"]] += 1
         return picked
 
 # Lesson-template boilerplate. The 2026-12-28 live audit (12 student
@@ -593,6 +614,15 @@ def _best_sentences(question: str, chunks: list[dict], limit: int = 5):
     sides = _comparison_sides(question)
     course_question = bool(re.search(r"\b(course|learn in|curriculum|syllabus)\b",
                                      question.lower()))
+    # Question-level flags once, not per sentence (scale fix).
+    intent = _intent(question)
+    qlow = question.lower()
+    want_advantage = bool(re.search(
+        r"\b(advantage|benefit|why use|use case|application)s?\b", qlow))
+    want_disadvantage = bool(re.search(
+        r"\b(disadvantage|limitation|drawback|problem)s?\b", qlow))
+    want_howto = bool(re.search(
+        r"\b(how to|steps|reduce|avoid|prevent|fix|improve)\b", qlow))
     ranked = []
     for i, chunk in enumerate(chunks, 1):
         for sent in re.split(r"(?<=[.!?])\s+", chunk["text"]):
@@ -616,27 +646,23 @@ def _best_sentences(question: str, chunks: list[dict], limit: int = 5):
             # Generative AI" answered with three definitions; round 2:
             # the Discriminative definition then led because of "like a").
             example_ok = _is_example_sentence(s, raw, heading_example)
-            if _intent(question) == "example" and example_ok:
+            if intent == "example" and example_ok:
                 score += 9.0 + (4.0 if heading_example else 0.0)
             # Comparison questions need sentences covering both sides.
             if len(terms) >= 2 and hits >= 2:
                 score += 2.0
             # Intent markers: advantages/how-to/steps questions need
             # sentences that actually carry that information.
-            qlow = question.lower()
-            if re.search(r"\b(advantage|benefit|why use|use case|application)s?\b", qlow) \
-                    and re.search(r"\b(advantage|benefit|helps|useful|used for|allows|improves)\b", low):
+            if want_advantage and re.search(r"\b(advantage|benefit|helps|useful|used for|allows|improves)\b", low):
                 score += 4.0
-            if re.search(r"\b(disadvantage|limitation|drawback|problem)s?\b", qlow) \
-                    and re.search(r"\b(limitation|drawback|problem|risk|difficult|however)\b", low):
+            if want_disadvantage and re.search(r"\b(limitation|drawback|problem|risk|difficult|however)\b", low):
                 score += 4.0
-            if re.search(r"\b(how to|steps|reduce|avoid|prevent|fix|improve)\b", qlow) \
-                    and re.search(r"\b(use|add|apply|reduce|avoid|prevent|regularis|regulariz|dropout|validate|practice|first|then|step)\b", low):
+            if want_howto and re.search(r"\b(use|add|apply|reduce|avoid|prevent|regularis|regulariz|dropout|validate|practice|first|then|step)\b", low):
                 score += 3.0
             if chunk.get("moduleTitle") == "Course overview" and not course_question:
                 score -= 8.0
-            ranked.append((score, i, s, example_ok))
-    ranked.sort(key=lambda x: x[0], reverse=True)
+            ranked.append((score, i, s, example_ok, len(ranked)))
+    ranked.sort(key=lambda x: (-x[0], x[4]))  # deterministic ties
 
     def norm_of(s: str) -> str:
         return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", s.lower())).strip()
