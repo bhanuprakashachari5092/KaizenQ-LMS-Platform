@@ -58,6 +58,7 @@ export interface ConversationContext {
   hint?: string;
   questionNumber?: number;
   totalQuestions?: number;
+  candidateName?: string;
 }
 
 /** Ananya's spoken reply for a conversational intent, returning to the question. */
@@ -66,8 +67,13 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
     ? ` Let us continue. ${ctx.question}`
     : ' Let us continue with the interview.';
   switch (intent) {
-    case 'greeting':
-      return `Hello! I am Ananya. I can hear you clearly. Please relax, and answer in your own simple words.${back}`;
+    case 'greeting': {
+      const parts = (ctx.candidateName || '').trim().split(/\s+/).filter(Boolean);
+      const first = parts.length >= 3 ? parts[1] : parts[0];
+      return first
+        ? `Hi ${first}, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`
+        : `Hi, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`;
+    }
     case 'how-are-you':
       return `I am doing well, thank you for asking. I hope you are comfortable.${back}`;
     case 'can-you-hear':
@@ -157,7 +163,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   const words = text.trim().split(' ').filter(Boolean);
   if (!words.length || words.length > 14) return null;
   const has = (...phrases: string[]) => phrases.some((p) => text.includes(` ${p} `) || text.trim() === p);
-  const name = (ctx.candidateName || '').trim().split(' ')[0];
+  const _parts = (ctx.candidateName || '').trim().split(/\s+/).filter(Boolean); const name = _parts.length >= 3 ? _parts[1] : _parts[0];
   const back = ctx.question
     ? pick([
         ` Shall we continue? ${ctx.question}`,

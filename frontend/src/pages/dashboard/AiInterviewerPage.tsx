@@ -14,6 +14,7 @@ import {
   appendTranscript, conversationReply, dailyChatReply, detectConversationIntent, recognitionErrorMessage,
 } from '@/services/ananyaConversation';
 import { isGeneralChat, tryAnanyaLlmReply, type ChatTurn } from '@/services/ananyaLlm';
+import { useAuth } from '@/contexts/AuthContext';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
 // tiles, bottom control bar, captions, side panel), original KaizenQ
@@ -228,6 +229,8 @@ type Stage = 'lobby' | 'interview' | 'result';
 type PermState = 'idle' | 'prompt' | 'requesting' | 'granted' | 'denied' | 'unsupported';
 
 export const AiInterviewerPage: React.FC = () => {
+  const { user, userProfile } = useAuth() as any;
+  const candidateName = userProfile?.name || user?.displayName || '';
   // Logged-in interview route must never be indexed; the public,
   // indexable page is /ai-interviewer.
   React.useEffect(() => {
@@ -832,9 +835,9 @@ export const AiInterviewerPage: React.FC = () => {
     const localReply = intent
       ? conversationReply(intent, {
         question: current?.question, explain: current?.explain, hint: current?.hint,
-        questionNumber: index + 1, totalQuestions: questions.length,
+        questionNumber: index + 1, totalQuestions: questions.length, candidateName,
       })
-      : dailyChatReply(transcript, { question: current?.question }, turn);
+      : dailyChatReply(transcript, { question: current?.question, candidateName }, turn);
     autoListenRef.current = voiceOnRef.current;
     // Known daily chat / intents: Ananya replies instantly, locally, like a
     // human — no waiting on a free server, no silence. Only unknown chat

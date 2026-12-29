@@ -10,7 +10,7 @@ const ctx = { question: 'What was your main work there?', explain: 'Tell your da
 test('hello Ananya is conversation, reply returns to question', () => {
   assert.equal(detectConversationIntent('hello Ananya'), 'greeting');
   const r = conversationReply('greeting', ctx);
-  assert.ok(r.includes('I can hear you'));
+  assert.ok(r.includes('how are you'));
   assert.ok(r.includes(ctx.question));
 });
 
@@ -126,4 +126,8 @@ test('page: instant local reply, alternatives, barge-in', () => {
   assert.ok(s.includes('maxAlternatives = 3'));
   assert.ok(s.includes('Barge-in'));
   assert.ok(s.includes('timeoutMs: 3000'));
+});
+test('greeting uses candidate name like a human', () => {
+  const r = conversationReply('greeting', { ...ctx, candidateName: 'Sarabu Manoj Kumar' });
+  assert.ok(r.startsWith('Hi Manoj, how are you?'));
 });
