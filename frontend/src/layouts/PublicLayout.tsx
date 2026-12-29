@@ -10,7 +10,6 @@ import {
   LogOut,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
-import { AiInterviewerIcon } from '@/components/common/AiInterviewerIcon';
 import { SiteFooter } from '@/components/common/SiteFooter';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
 // Lazy: the modal pulls framer-motion; only load it when a signed-in user
@@ -32,7 +31,6 @@ const TOP_NAV: {
 }[] = [
   { label: 'Home', href: '/', icon: Home },
   { label: 'Courses', href: '/courses', icon: BookOpen },
-  { label: 'AI Interviewer', href: '/ai-interviewer', icon: AiInterviewerIcon },
   { label: 'Internships', href: '/careers', icon: Briefcase, hasDot: true },
 ];
 
