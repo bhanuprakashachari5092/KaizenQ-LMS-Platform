@@ -125,7 +125,7 @@ test('page: instant local reply, alternatives, barge-in', () => {
   assert.ok(s.includes('dailyChatReply(transcript'));
   assert.ok(s.includes('maxAlternatives = 3'));
   assert.ok(s.includes('Barge-in'));
-  assert.ok(s.includes('timeoutMs: 3000'));
+  assert.ok(s.includes('timeoutMs: 3500'));
 });
 test('greeting uses candidate name like a human', () => {
   const r = conversationReply('greeting', { ...ctx, candidateName: 'Sarabu Manoj Kumar' });
@@ -229,4 +229,89 @@ test('Manoj exact daily examples: bagunnava, thinnava, eroju nee work emi', () =
   const noName = dailyChatReply('eroju nee work emi', ctx, 0);
   assert.ok(noName.includes('Eeroju naa work meeru —'), noName);
   assert.ok(!noName.includes('Manoj'));
+});
+
+const {
+  detectLanguageStyle, replyLanguageStyle, learnLanguageStyle, learnFromChat,
+  learnFromReaction, pickVariant, looksLikeChat, generalChatReply, emptyMemory,
+} = await import('../src/services/ananyaGeneral.ts');
+
+test('language mirroring: Telugish in -> Telugish out, English in -> English out', () => {
+  assert.equal(detectLanguageStyle('bagunnava, eroju nee work emi'), 'telugish');
+  assert.equal(detectLanguageStyle('my village is beautiful in rainy season'), 'english');
+  const te = generalChatReply('naa ooru varsham lo chala baguntundi, neeku varsham istama',
+    { ...ctx, candidateName: 'Priya Sharma', memory: emptyMemory(), turn: 0 });
+  assert.ok(te && te.style === 'telugish', JSON.stringify(te));
+  const en = generalChatReply('my village is very beautiful in rainy season, do you like rain',
+    { ...ctx, candidateName: 'Priya Sharma', memory: emptyMemory(), turn: 0 });
+  assert.ok(en && en.style === 'english' && en.reply.includes('rain'), JSON.stringify(en));
+  assert.ok(en.reply.includes(ctx.question));
+  assert.ok(!en.reply.includes('Manoj'));
+  // Core greeting mirrors too.
+  assert.ok(conversationReply('greeting',
+    { ...ctx, candidateName: 'Priya Sharma', languageStyle: 'telugish' }).includes('ela unnaru'));
+  // Explicit request wins and is remembered.
+  let mem = learnLanguageStyle(emptyMemory(), 'telugu lo matladu');
+  assert.equal(mem.languageStyle, 'telugish');
+  assert.equal(replyLanguageStyle('hello there friend', mem), 'english');
+  assert.equal(replyLanguageStyle('sare andi', mem), 'telugish');
+});
+
+test('general chat by meaning, unknown daily questions, answers not stolen', () => {
+  for (const said of ['I went to my grandmother house yesterday',
+    'cricket match yesterday was super exciting',
+    'my mother makes the best biryani in our home',
+    'I woke up early today and went for a morning walk']) {
+    const r = generalChatReply(said, { ...ctx, candidateName: 'Arjun', memory: emptyMemory(), turn: 1 });
+    assert.ok(r && r.reply.includes(ctx.question), said + ' -> ' + JSON.stringify(r));
+  }
+  assert.equal(looksLikeChat('I built KaizenQ LMS using React and Firebase for students'), false);
+  assert.equal(looksLikeChat('My project uses Python API and database for RAG answers'), false);
+  assert.equal(generalChatReply('I built a RAG project using Python and Firebase',
+    { ...ctx, memory: emptyMemory() }), null);
+});
+
+test('local learning: preferences, recall, phrasing selection', () => {
+  let mem = emptyMemory();
+  mem = learnFromChat(mem, 'I like cricket very much');
+  mem = learnFromChat(mem, 'my favourite food is biryani');
+  mem = learnFromChat(mem, 'I am from Pulivendula');
+  assert.ok(mem.likes.some((x) => x.includes('cricket')));
+  assert.equal(mem.favourite.food, 'biryani');
+  assert.equal(mem.fromPlace, 'Pulivendula');
+  const recall = generalChatReply('what do you remember about me',
+    { ...ctx, candidateName: 'Priya Sharma', memory: mem, turn: 0 });
+  assert.ok(recall.reply.includes('Priya') && recall.reply.includes('Pulivendula'), recall.reply);
+  // Phrasing learning: good reactions make a variant preferred.
+  let m2 = emptyMemory();
+  m2 = learnFromReaction(m2, 'weather', 1, 'super, thank you');
+  m2 = learnFromReaction(m2, 'weather', 1, 'nice, bagundi');
+  m2 = learnFromReaction(m2, 'weather', 0, 'artham kaledu, repeat');
+  assert.equal(pickVariant(m2, 'weather', 2, 0), 1);
+  // Language preference learned from talking, not only explicit request.
+  let m3 = emptyMemory();
+  m3 = learnFromChat(m3, 'bagunnava andi, eroju em chestunnav');
+  m3 = learnFromChat(m3, 'sare, naaku artham ayindi');
+  assert.equal(m3.languageStyle, 'telugish');
+});
+
+test('LLM configured check + prompt language style', async () => {
+  const { checkAnanyaLlmConfigured } = await import('../src/services/ananyaLlm.ts');
+  const noGemini = async () => ({ ok: true, json: async () => ({ gemini_configured: false }) });
+  assert.equal(await checkAnanyaLlmConfigured({ fetchFn: noGemini, baseUrl: 'https://x' }), false);
+  const p = buildAnanyaPrompt('bagunnava', ctx.question, [], 'Priya', 'telugish');
+  assert.ok(p.includes('Telugish'));
+  assert.ok(p.includes("candidate's name is Priya"));
+});
+
+test('page wiring: general brain, memory, language, typed chat', () => {
+  const s = fs.readFileSync(new URL('../src/pages/dashboard/AiInterviewerPage.tsx', import.meta.url), 'utf8');
+  assert.ok(s.includes('generalChatReply(transcript'));
+  assert.ok(s.includes('looksLikeChat(t)'));
+  assert.ok(s.includes('loadAnanyaMemory(memoryUserKey)'));
+  assert.ok(s.includes('saveAnanyaMemory(memoryUserKey, mem)'));
+  assert.ok(s.includes('replyLanguageStyle(transcript, mem)'));
+  assert.ok(s.includes('checkAnanyaLlmConfigured()'));
+  assert.ok(s.includes('Forget me'));
+  assert.ok(s.includes('nothing is uploaded'));
 });

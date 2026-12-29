@@ -147,6 +147,8 @@ export interface ConversationContext {
   questionNumber?: number;
   totalQuestions?: number;
   candidateName?: string;
+  /** Reply in the user's language style: Telugish mix or English. */
+  languageStyle?: 'telugish' | 'english';
 }
 
 /** Ananya's spoken reply for a conversational intent, returning to the question. */
@@ -157,13 +159,20 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
   switch (intent) {
     case 'greeting': {
       const first = spokenFirstName(ctx.candidateName);
+      if (ctx.languageStyle === 'telugish') {
+        return first
+          ? `Hi ${first}, ela unnaru? Nenu Ananya, mee tho matladatam chala santosham. Relax ga, free ga matladandi.${back}`
+          : `Hi, ela unnaru? Nenu Ananya, mee tho matladatam chala santosham. Relax ga, free ga matladandi.${back}`;
+      }
       return first
         ? `Hi ${first}, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`
         : `Hi, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`;
     }
     case 'how-are-you': {
       const first = spokenFirstName(ctx.candidateName);
-      return `I am doing well, thank you for asking${first ? `, ${first}` : ''}. I hope you are comfortable.${back}`;
+      return ctx.languageStyle === 'telugish'
+        ? `Nenu bagunnanu${first ? `, ${first}` : ''}, adiginanduku thank you. Meeru comfortable ga unnara?${back}`
+        : `I am doing well, thank you for asking${first ? `, ${first}` : ''}. I hope you are comfortable.${back}`;
     }
     case 'can-you-hear':
       return `Yes, I can hear you clearly. Please go ahead with your answer.${back}`;
@@ -178,11 +187,15 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
       return `Great, let us begin.${back}`;
     case 'thanks': {
       const first = spokenFirstName(ctx.candidateName);
-      return `You are most welcome${first ? `, ${first}` : ''}.${back}`;
+      return ctx.languageStyle === 'telugish'
+        ? `Meeku eppudu welcome ye${first ? `, ${first}` : ''}.${back}`
+        : `You are most welcome${first ? `, ${first}` : ''}.${back}`;
     }
     case 'nervous': {
       const first = spokenFirstName(ctx.candidateName);
-      return `It is completely okay to feel nervous${first ? `, ${first}` : ''}. Take a slow breath. There is no hurry, and simple words are enough.${back}`;
+      return ctx.languageStyle === 'telugish'
+        ? `Nervous ga anipinchadam normal ye${first ? `, ${first}` : ''}. Slow ga breath teesukondi. Tondara ledu, simple words chaalu.${back}`
+        : `It is completely okay to feel nervous${first ? `, ${first}` : ''}. Take a slow breath. There is no hurry, and simple words are enough.${back}`;
     }
     case 'give-minute':
       return `Of course, take your time. I will wait here. When you are ready, just start speaking.${back}`;

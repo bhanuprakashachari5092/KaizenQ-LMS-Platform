@@ -15,7 +15,14 @@ import {
   extractResumeName, extractStatedName, recognitionErrorMessage, resolveCandidateName,
   spokenFirstName,
 } from '@/services/ananyaConversation';
-import { isGeneralChat, tryAnanyaLlmReply, type ChatTurn } from '@/services/ananyaLlm';
+import {
+  checkAnanyaLlmConfigured, isGeneralChat, tryAnanyaLlmReply, type ChatTurn,
+} from '@/services/ananyaLlm';
+import {
+  clearAnanyaMemory, emptyMemory, generalChatReply, learnFromChat,
+  learnFromReaction, loadAnanyaMemory, looksLikeChat, replyLanguageStyle,
+  saveAnanyaMemory, type AnanyaMemory,
+} from '@/services/ananyaGeneral';
 import { useAuth } from '@/contexts/AuthContext';
 
 // KaizenQ AI Interviewer — meeting-room structure (dark stage, participant
@@ -314,6 +321,25 @@ export const AiInterviewerPage: React.FC = () => {
   const voiceOnRef = useRef(true);
   const rateScaleRef = useRef(1);
   const chatHistoryRef = useRef<ChatTurn[]>([]);
+  // Safe local learning/memory: this browser only, per logged-in user.
+  // Name/language/likes/topics + phrasing preference. Nothing uploaded.
+  const memoryUserKey = user?.uid || 'guest';
+  const [ananyaMemory, setAnanyaMemory] = useState<AnanyaMemory>(() => emptyMemory());
+  const memoryRef = useRef<AnanyaMemory>(emptyMemory());
+  const llmConfiguredRef = useRef(false);
+  const lastReplyRef = useRef<{ category: string; variant: number }>({ category: '', variant: 0 });
+  const handleConversationRef = useRef<(intent: any, transcript: string) => Promise<void>>(
+    async () => undefined);
+  React.useEffect(() => {
+    const loaded = loadAnanyaMemory(memoryUserKey);
+    memoryRef.current = loaded;
+    setAnanyaMemory(loaded);
+  }, [memoryUserKey]);
+  React.useEffect(() => {
+    // Know once whether a real LLM is configured on the free backend, so
+    // unknown chat never waits on a not-found reply. Local brain is instant.
+    void checkAnanyaLlmConfigured().then((ok) => { llmConfiguredRef.current = ok; });
+  }, []);
   const answerBaseRef = useRef('');
   const streamRef = useRef<MediaStream | null>(null);
   const requestOneRef = useRef<(kind: 'video' | 'audio') => Promise<boolean>>(async () => false);
@@ -351,7 +377,7 @@ export const AiInterviewerPage: React.FC = () => {
   // else the uploaded resume's name, else no name. Never a default name.
   const suggestedCallName = resolveCandidateName(
     userProfile?.fullName, userProfile?.name, user?.displayName,
-    extractResumeName(resumeText),
+    extractResumeName(resumeText), ananyaMemory.callName,
   );
   const candidateName = callNameEdit === null
     ? suggestedCallName
@@ -736,6 +762,16 @@ export const AiInterviewerPage: React.FC = () => {
 
   const submitAnswer = () => {
     if (!current || submitting) return;
+    // Typed normal conversation ("bagunnava", "my village...") is chat with
+    // Ananya, never a scored answer.
+    const typed = answer.trim();
+    if (typed.split(/\s+/).filter(Boolean).length <= 18
+      && (detectConversationIntent(typed) || dailyChatReply(typed, {}, 0)
+        || isGeneralChat(typed) || looksLikeChat(typed))) {
+      setAnswer(''); answerRef.current = '';
+      void handleConversationRef.current(detectConversationIntent(typed), typed);
+      return;
+    }
     setSubmitting(true);
     autoListenRef.current = false;
     stopSpeaking();
@@ -848,23 +884,61 @@ export const AiInterviewerPage: React.FC = () => {
     const statedName = extractStatedName(transcript);
     if (statedName) setCallNameEdit(statedName);
     const effectiveName = statedName || candidateName;
+    // Learn locally from this turn: language style, stated likes/from-place,
+    // topic, and reaction to Ananya's last phrasing. Browser-only memory.
+    let mem = learnFromChat(memoryRef.current, transcript);
+    if (lastReplyRef.current.category) {
+      mem = learnFromReaction(mem, lastReplyRef.current.category,
+        lastReplyRef.current.variant, transcript);
+    }
+    if (effectiveName) mem = { ...mem, callName: effectiveName };
+    memoryRef.current = mem;
+    setAnanyaMemory(mem);
+    saveAnanyaMemory(memoryUserKey, mem);
+    // Mirror the user's language: Telugish words -> Telugish reply, English
+    // -> English reply; otherwise the remembered preference.
+    const style = replyLanguageStyle(transcript, mem);
     const localReply = intent
       ? conversationReply(intent, {
         question: current?.question, explain: current?.explain, hint: current?.hint,
-        questionNumber: index + 1, totalQuestions: questions.length, candidateName: effectiveName,
+        questionNumber: index + 1, totalQuestions: questions.length,
+        candidateName: effectiveName, languageStyle: style,
       })
-      : dailyChatReply(transcript, { question: current?.question, candidateName: effectiveName }, turn);
+      : dailyChatReply(transcript, {
+        question: current?.question, candidateName: effectiveName,
+      }, turn);
     autoListenRef.current = voiceOnRef.current;
-    // Known daily chat / intents: Ananya replies instantly, locally, like a
-    // human — no waiting on a free server, no silence. Only unknown chat
-    // tries the LLM (short timeout), then a warm local fallback.
+    // Known daily chat / intents: instant local reply. Unknown common
+    // conversation: general brain by meaning, instantly, in the user's
+    // language style. Only when a real LLM is configured on the free
+    // backend do we ask it (short timeout), with the local reply as the
+    // instant fallback. Chat is never scored, never gives answer hints.
     let reply = localReply;
-    if (!reply) {
-      setAiState('thinking');
-      setVoiceNote('Ananya is thinking…');
-      reply = await tryAnanyaLlmReply(
-        transcript, current?.question || '', chatHistoryRef.current, { timeoutMs: 3000, candidateName: effectiveName },
-      ) || `I understand. Thank you for talking with me. Let us continue. ${current?.question || ''}`;
+    if (reply) {
+      lastReplyRef.current = { category: intent || 'daily', variant: 0 };
+    } else {
+      const general = generalChatReply(transcript, {
+        question: current?.question, candidateName: effectiveName,
+        memory: mem, turn,
+      });
+      if (llmConfiguredRef.current) {
+        setAiState('thinking');
+        setVoiceNote('Ananya is thinking…');
+        reply = await tryAnanyaLlmReply(
+          transcript, current?.question || '', chatHistoryRef.current,
+          { timeoutMs: 3500, candidateName: effectiveName, languageStyle: style },
+        ) || general?.reply || null;
+      } else {
+        reply = general?.reply || null;
+      }
+      if (general) {
+        lastReplyRef.current = { category: general.category, variant: general.variant };
+      }
+      if (!reply) {
+        reply = style === 'telugish'
+          ? `Artham ayindi${effectiveName ? `, ${effectiveName}` : ''}, meeru cheppedi vintunnanu. Sare, mana interview ki vaddam. ${current?.question || ''}`
+          : `I understand${effectiveName ? `, ${effectiveName}` : ''}, I am listening to you. Now, back to your interview. ${current?.question || ''}`;
+      }
     }
     chatHistoryRef.current = [
       ...chatHistoryRef.current.slice(-6),
@@ -875,6 +949,7 @@ export const AiInterviewerPage: React.FC = () => {
     if (voiceOnRef.current) say(reply, 'feedback');
     else setAiState('listening');
   };
+  handleConversationRef.current = handleConversation;
 
   const startListening = () => {
     if (listeningRef.current || speakingRef.current) return;
@@ -911,9 +986,10 @@ export const AiInterviewerPage: React.FC = () => {
           if (alt) alternatives.push(alt);
         }
         const chatText = alternatives.find((t) => detectConversationIntent(t)
-          || dailyChatReply(t, {}, 0) || isGeneralChat(t)) || transcript;
+          || dailyChatReply(t, {}, 0) || isGeneralChat(t) || looksLikeChat(t)) || transcript;
         const intent = detectConversationIntent(chatText);
-        const generalChat = !intent && (!!dailyChatReply(chatText, {}, 0) || isGeneralChat(chatText));
+        const generalChat = !intent && (!!dailyChatReply(chatText, {}, 0)
+          || isGeneralChat(chatText) || looksLikeChat(chatText));
         const answerSoFar = answerRef.current.trim();
         if ((intent || generalChat) && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
           try { rec.stop(); } catch { /* noop */ }
@@ -1167,6 +1243,26 @@ export const AiInterviewerPage: React.FC = () => {
                   Taken from your KaizenQ profile or resume. Change it if this is
                   not your name — Ananya will use exactly this name. Leave it
                   empty and she will not use any name.
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                  Ananya learns your language style (Telugish / English), name and
+                  likes while talking, and remembers them on this device only —
+                  nothing is uploaded.
+                  {ananyaMemory.chatCount > 0 && (
+                    <> Remembered from {ananyaMemory.chatCount} chats
+                      {ananyaMemory.languageStyle
+                        ? ` · your style: ${ananyaMemory.languageStyle}` : ''}.{' '}
+                      <button type="button"
+                        onClick={() => {
+                          clearAnanyaMemory(memoryUserKey);
+                          const fresh = emptyMemory();
+                          memoryRef.current = fresh; setAnanyaMemory(fresh);
+                        }}
+                        className="font-bold text-indigo-600 underline dark:text-indigo-300">
+                        Forget me
+                      </button>
+                    </>
+                  )}
                 </p>
               </div>
               <div>

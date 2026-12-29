@@ -8,13 +8,15 @@ const DEFAULT_BASE = 'https://kaizenq-ai-tutor.onrender.com';
 
 export interface ChatTurn { role: 'candidate' | 'ananya'; text: string }
 
-export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string, history: ChatTurn[] = [], candidateName = ''): string {
+export function buildAnanyaPrompt(candidateSaid: string, currentQuestion: string, history: ChatTurn[] = [], candidateName = '', languageStyle: 'telugish' | 'english' = 'english'): string {
   const recent = history.slice(-6)
     .map((t) => `${t.role === 'candidate' ? 'Candidate' : 'Ananya'}: ${t.text.slice(0, 200)}`)
     .join('\n');
   return [
     'You are Ananya, a friendly, professional female AI interviewer at KaizenQ.',
-    'The candidate is chatting normally during a mock interview. Reply naturally and warmly in simple Indian English, maximum 45 words, 1-3 short sentences.',
+    languageStyle === 'telugish'
+      ? 'The candidate is chatting normally during a mock interview and speaks Telugish (Telugu-English mix in Roman letters). Reply naturally and warmly in the same Telugish mix, maximum 45 words, 1-3 short sentences.'
+      : 'The candidate is chatting normally during a mock interview. Reply naturally and warmly in simple Indian English, maximum 45 words, 1-3 short sentences.',
     'Rules: Do NOT answer the interview question for the candidate. Do NOT give hints, key points, scores or rubric. Do NOT ask a new interview question. Gently return to the current question at the end.',
     candidateName
       ? `The candidate's name is ${candidateName}. Address them by this name naturally sometimes, like a friendly human. Never call them by any other name.`
@@ -58,7 +60,7 @@ export async function tryAnanyaLlmReply(
   candidateSaid: string,
   currentQuestion: string,
   history: ChatTurn[] = [],
-  opts: { timeoutMs?: number; fetchFn?: FetchFn; baseUrl?: string; candidateName?: string } = {},
+  opts: { timeoutMs?: number; fetchFn?: FetchFn; baseUrl?: string; candidateName?: string; languageStyle?: 'telugish' | 'english' } = {},
 ): Promise<string | null> {
   const fetchFn = opts.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
   if (!fetchFn) return null;
@@ -70,7 +72,7 @@ export async function tryAnanyaLlmReply(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        question: buildAnanyaPrompt(candidateSaid, currentQuestion, history, opts.candidateName || ''),
+        question: buildAnanyaPrompt(candidateSaid, currentQuestion, history, opts.candidateName || '', opts.languageStyle || 'english'),
         mode: 'interview',
         use_rag: false,
         language_style: 'english',
@@ -93,4 +95,31 @@ export function isGeneralChat(raw: string): boolean {
   const words = text.trim().split(' ').filter(Boolean);
   if (!words.length || words.length > 12) return false;
   return / (what is your name|who are you|tell me about yourself|do you|can we|are you|i like|i love|nice|good|great|wow|hmm|really|is it|will you|please wait|one second|just a second) /.test(text);
+}
+
+let llmConfiguredCache: boolean | null = null;
+/** Is a real LLM (Gemini) configured on the free backend? Cached per session
+ *  so unknown chat never waits seconds on a backend that can only return a
+ *  course not-found reply; the local general brain answers instantly then. */
+export async function checkAnanyaLlmConfigured(
+  opts: { fetchFn?: FetchFn; baseUrl?: string; timeoutMs?: number } = {},
+): Promise<boolean> {
+  if (llmConfiguredCache !== null && !opts.fetchFn) return llmConfiguredCache;
+  const fetchFn = opts.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+  if (!fetchFn) return false;
+  const base = opts.baseUrl || DEFAULT_BASE;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), opts.timeoutMs ?? 5000) : null;
+  try {
+    const res = await fetchFn(`${base}/health`, { method: 'GET', signal: controller?.signal });
+    if (!res?.ok) { llmConfiguredCache = false; return false; }
+    const data = await res.json();
+    llmConfiguredCache = data?.gemini_configured === true;
+    return llmConfiguredCache;
+  } catch {
+    llmConfiguredCache = false;
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
