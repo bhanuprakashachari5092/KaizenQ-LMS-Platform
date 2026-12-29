@@ -21,11 +21,22 @@ function speak(text: string, onDone?: () => void) {
   window.speechSynthesis.resume?.();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = 'en-IN';
-  utter.rate = 0.92;
+  utter.rate = 0.95;
+  // Ananya is female: prefer an Indian female voice by name, then any
+  // female voice, then en-IN; pitch lift keeps tone feminine if the
+  // device only offers a neutral/male voice.
   const voices = window.speechSynthesis.getVoices();
-  const indian = voices.find((v) => v.lang?.toLowerCase().startsWith('en-in'))
-    || voices.find((v) => /india/i.test(v.name));
-  if (indian) utter.voice = indian;
+  const femaleName = /heera|veena|priya|ananya|kavya|isha|neha|female|zira|samantha|karen|moira|fiona|serena|aria|jenny|sonia|natasha/i;
+  const maleName = /male|ravi|arjun|david|daniel|george|ryan|christopher|eric|guy/i;
+  const isIn = (v: SpeechSynthesisVoice) => v.lang?.toLowerCase().startsWith('en-in') || /india/i.test(v.name);
+  const chosen =
+    voices.find((v) => isIn(v) && femaleName.test(v.name))
+    || voices.find((v) => femaleName.test(v.name) && !maleName.test(v.name))
+    || voices.find((v) => isIn(v) && !maleName.test(v.name))
+    || voices.find((v) => isIn(v))
+    || voices.find((v) => v.lang?.toLowerCase().startsWith('en') && !maleName.test(v.name));
+  if (chosen) utter.voice = chosen;
+  utter.pitch = chosen && femaleName.test(chosen.name) ? 1.05 : 1.25;
   utter.onend = () => onDone?.();
   utter.onerror = () => onDone?.();
   window.speechSynthesis.speak(utter);

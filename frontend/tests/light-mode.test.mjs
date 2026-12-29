@@ -44,3 +44,9 @@ test('camera and mic requested separately (mic-only laptops work)', () => {
   assert.match(page, /requestOne\('audio'\)/);
   assert.doesNotMatch(page, /video: wantVideo \?/);
 });
+
+test('Ananya voice prefers Indian female voice with pitch lift fallback', () => {
+  assert.match(page, /heera\|veena\|priya/i);
+  assert.match(page, /femaleName\.test\(v\.name\)/);
+  assert.match(page, /utter\.pitch = .*1\.25/);
+});
