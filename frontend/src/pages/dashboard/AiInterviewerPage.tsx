@@ -109,7 +109,7 @@ const InterviewerAvatar: React.FC<{ speaking: boolean; listening: boolean; think
   );
 
 type Stage = 'lobby' | 'interview' | 'result';
-type PermState = 'idle' | 'granted' | 'denied' | 'unsupported';
+type PermState = 'idle' | 'prompt' | 'requesting' | 'granted' | 'denied' | 'unsupported';
 
 export const AiInterviewerPage: React.FC = () => {
   // Logged-in interview route must never be indexed; the public,
@@ -171,6 +171,7 @@ export const AiInterviewerPage: React.FC = () => {
   const recognitionRef = useRef<Recognition | null>(null);
   const answerBaseRef = useRef('');
   const streamRef = useRef<MediaStream | null>(null);
+  const requestOneRef = useRef<(kind: 'video' | 'audio') => Promise<boolean>>(async () => false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const levelTimerRef = useRef<number | null>(null);
@@ -203,7 +204,7 @@ export const AiInterviewerPage: React.FC = () => {
     () => (stage === 'result' ? summarise(questions, scores) : null),
     [stage, questions, scores],
   );
-  const micOnlyMode = !cameraOn && (camPerm === 'denied' || camPerm === 'unsupported');
+  const micOnlyMode = !cameraOn && camPerm === 'unsupported';
   const sttSupported = typeof window !== 'undefined'
     && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
@@ -232,6 +233,35 @@ export const AiInterviewerPage: React.FC = () => {
     stopStream();
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
   }, [stopStream]);
+
+  // Live permission state: if user fixes a blocked permission in Chrome
+  // site settings, status updates automatically and we retry once.
+  useEffect(() => {
+    if (!navigator.permissions?.query) return;
+    let alive = true;
+    const watch = (name: string, apply: (st: PermState) => void, retry?: () => void) => {
+      navigator.permissions.query({ name: name as PermissionName })
+        .then((status) => {
+          if (!alive) return;
+          const sync = () => {
+            if (status.state === 'granted') { apply('granted'); retry?.(); }
+            else if (status.state === 'denied') apply('denied');
+            else apply('prompt');
+          };
+          status.onchange = sync;
+          // Only reflect a remembered denial/prompt before first tap;
+          // never auto-start camera/mic without a user tap.
+          if (status.state === 'denied') apply('denied');
+          else if (status.state === 'prompt') apply('prompt');
+        })
+        .catch(() => undefined);
+    };
+    watch('camera', setCamPerm, () => { if (!streamRef.current?.getVideoTracks().length) void requestOneRef.current('video'); });
+    watch('microphone', setMicPerm, () => { if (!streamRef.current?.getAudioTracks().length) void requestOneRef.current('audio'); });
+    watch('geolocation', setLocPerm);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Attach stream to self-view whenever camera turns on / stage changes.
   useEffect(() => {
@@ -327,6 +357,7 @@ export const AiInterviewerPage: React.FC = () => {
       if (kind === 'video') setCamPerm('unsupported'); else setMicPerm('unsupported');
       return false;
     }
+    if (kind === 'video') setCamPerm('requesting'); else setMicPerm('requesting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
         kind === 'video' ? { video: { facingMode: 'user' }, audio: false } : { video: false, audio: true },
@@ -345,12 +376,18 @@ export const AiInterviewerPage: React.FC = () => {
       }
       watchCameraTrack(streamRef.current);
       return true;
-    } catch {
-      if (kind === 'video') { setCamPerm('denied'); setCameraOn(false); }
-      else { setMicPerm('denied'); setMicOn(false); }
+    } catch (err) {
+      // NotAllowedError = user/Chrome blocked it (remembered denial:
+      // browser will NOT show a prompt again until site settings change).
+      // NotFoundError = no such device (camera-less laptop -> mic-only).
+      const name = (err as { name?: string })?.name || '';
+      const noDevice = name === 'NotFoundError' || name === 'OverconstrainedError';
+      if (kind === 'video') { setCamPerm(noDevice ? 'unsupported' : 'denied'); setCameraOn(false); }
+      else { setMicPerm(noDevice ? 'unsupported' : 'denied'); setMicOn(false); }
       return false;
     }
   };
+  requestOneRef.current = requestOne;
   const requestMedia = async (wantVideo: boolean, wantAudio: boolean) => {
     if (wantVideo) await requestOne('video');
     if (wantAudio) await requestOne('audio');
@@ -417,6 +454,7 @@ export const AiInterviewerPage: React.FC = () => {
 
   const requestLocation = () => {
     if (!('geolocation' in navigator)) { setLocPerm('unsupported'); return; }
+    setLocPerm('requesting');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocPerm('granted');
@@ -425,7 +463,7 @@ export const AiInterviewerPage: React.FC = () => {
           `${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)}`,
         );
       },
-      () => setLocPerm('denied'),
+      (err) => setLocPerm(err.code === err.PERMISSION_DENIED ? 'denied' : 'prompt'),
       { timeout: 10000 },
     );
   };
@@ -606,19 +644,46 @@ export const AiInterviewerPage: React.FC = () => {
     }
   };
 
-  const ctrlBtn = 'flex h-12 w-12 items-center justify-center rounded-full shadow-sm ring-1 ring-slate-200 transition disabled:opacity-50 dark:ring-zinc-700';
+  const ctrlBtn = 'flex h-12 w-12 touch-manipulation items-center justify-center rounded-full shadow-sm ring-1 ring-slate-200 transition disabled:opacity-50 dark:ring-zinc-700';
   const ctrlOn = 'bg-slate-100 text-slate-800 hover:bg-slate-200 dark:bg-zinc-700 dark:text-white dark:hover:bg-zinc-600';
   const ctrlOff = 'bg-red-600 text-white hover:bg-red-500';
   const card = 'rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 dark:border-zinc-800 dark:bg-zinc-900';
   const label = 'text-sm font-bold text-slate-800 dark:text-zinc-200';
   const inputCls = 'mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-slate-600 dark:text-zinc-500 dark:focus:ring-indigo-950';
 
-  const permHelp = (kind: string) => (
-    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-      {kind} blocked. Tap the lock/site-settings icon in the browser address bar,
-      set {kind} to Allow, then tap the {kind.toLowerCase()} button again.
-      Interview still works without it.
-    </p>
+  const permHelp = (kind: string, retry: () => void) => (
+    <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
+      <b>{kind} is blocked in Chrome</b> — the button is working, but Chrome
+      remembers the block and will not ask again until you allow it:
+      <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+        <li>Tap the tune/lock icon at the left of the address bar (top of Chrome).</li>
+        <li>Tap <b>Permissions</b>.</li>
+        <li>Set <b>{kind}</b> to <b>Allow</b>.</li>
+        <li>Come back here and tap <b>Retry {kind.toLowerCase()}</b> below (or reload the page).</li>
+      </ol>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" onClick={retry}
+          className="min-h-11 touch-manipulation rounded-full bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-500">
+          Retry {kind.toLowerCase()}
+        </button>
+        <button type="button" onClick={() => window.location.reload()}
+          className="min-h-11 touch-manipulation rounded-full bg-white px-4 py-2 text-xs font-bold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100 dark:bg-zinc-800 dark:text-amber-200">
+          Reload page
+        </button>
+      </div>
+      <p className="mt-1">Interview still works without it — you can type answers.</p>
+    </div>
+  );
+  const permChip = (label: string, state: PermState) => (
+    <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ${
+      state === 'granted' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
+      : state === 'denied' ? 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/40 dark:text-red-300'
+      : state === 'requesting' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300'
+      : 'bg-slate-100 text-slate-600 ring-slate-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'}`}>
+      {label}: {state === 'granted' ? 'Allowed ✓' : state === 'denied' ? 'Blocked'
+        : state === 'requesting' ? 'Asking browser…' : state === 'unsupported' ? 'No device'
+        : state === 'prompt' ? 'Tap Allow below' : 'Not asked yet'}
+    </span>
   );
 
   const selfTile = (small: boolean) => (
@@ -707,17 +772,29 @@ export const AiInterviewerPage: React.FC = () => {
               {selfTile(false)}
               {controlBar}
               <div className="space-y-2 text-sm">
-                <div className="flex flex-wrap gap-2">
-                  <button onClick={() => void requestMedia(true, true)}
-                    className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500">
-                    Allow camera &amp; mic
+                <div className="relative z-10 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void requestOne('video')}
+                    disabled={camPerm === 'requesting'}
+                    className="flex min-h-12 touch-manipulation items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60">
+                    <Video size={16} /> {camPerm === 'requesting' ? 'Asking…' : 'Allow camera'}
                   </button>
-                  <button onClick={requestLocation}
-                    className="flex items-center gap-1 rounded-full bg-slate-100 px-4 py-2 text-sm font-bold text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700 dark:hover:bg-zinc-700">
-                    <MapPin size={15} /> Share location (optional)
+                  <button type="button" onClick={() => void requestOne('audio')}
+                    disabled={micPerm === 'requesting'}
+                    className="flex min-h-12 touch-manipulation items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60">
+                    <Mic size={16} /> {micPerm === 'requesting' ? 'Asking…' : 'Allow microphone'}
+                  </button>
+                  <button type="button" onClick={requestLocation}
+                    disabled={locPerm === 'requesting'}
+                    className="flex min-h-12 touch-manipulation items-center gap-1 rounded-full bg-slate-100 px-4 py-2 text-sm font-bold text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 disabled:opacity-60 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700 dark:hover:bg-zinc-700">
+                    <MapPin size={15} /> {locPerm === 'requesting' ? 'Asking…' : 'Share location (optional)'}
                   </button>
                 </div>
-                {camPerm === 'denied' && permHelp('Camera')}
+                <div className="flex flex-wrap gap-1.5">
+                  {permChip('Camera', camPerm)}
+                  {permChip('Microphone', micPerm)}
+                  {permChip('Location', locPerm)}
+                </div>
+                {camPerm === 'denied' && permHelp('Camera', () => void requestOne('video'))}
                 {micOnlyMode && (
                   <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 ring-1 ring-slate-200 dark:bg-zinc-800 dark:text-slate-700 dark:text-zinc-300 dark:ring-zinc-700">
                     <b>Mic-only mode:</b> No camera on this device, no problem.
@@ -725,13 +802,8 @@ export const AiInterviewerPage: React.FC = () => {
                     This will be noted in your result.
                   </p>
                 )}
-                {micPerm === 'denied' && permHelp('Microphone')}
-                {locPerm === 'denied' && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400">
-                    Location blocked — no problem, interview works without it.
-                    To allow: browser site settings → Location → Allow.
-                  </p>
-                )}
+                {micPerm === 'denied' && permHelp('Microphone', () => void requestOne('audio'))}
+                {locPerm === 'denied' && permHelp('Location', requestLocation)}
                 {locPerm === 'granted' && (
                   <p className="text-xs text-emerald-700 dark:text-emerald-400">
                     Location shown only to you on this screen. Not uploaded, not stored.
