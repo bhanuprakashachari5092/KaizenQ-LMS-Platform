@@ -210,6 +210,13 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Delete tombstones (id only): stops catalogue resurrection after
+    // Admin hard-deletes an internship from Firestore.
+    match /deleted_internships/{internshipId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     match /internship_applications/{appId} {
       allow read: if isAdmin() || (isSignedIn() && (resource.data.user_id == request.auth.uid || resource.data.student_email == request.auth.token.email));
       allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid;

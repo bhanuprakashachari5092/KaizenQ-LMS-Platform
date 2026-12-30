@@ -2082,87 +2082,116 @@ html.dark .kq-flash {
   100% { transform: translateX(0) translateY(0); opacity: 1; }
 }
 
-/* Internship Slide-Up Overlay Card (.kq-intern-card) */
+/* Internship card — normal flow (cover, then content, then actions).
+   Buttons are always in the layout, never hover/overlay hidden, on
+   dashboard, public careers and admin preview, phone and desktop,
+   light and dark. (30 Dec 2026 dashboard screenshot fix.) */
 .kq-intern-card {
   --intern-brand: hsl(46, 100%, 50%);
-  display: grid;
-  place-items: stretch;
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  height: 24.5rem;
+  height: 100%;
   overflow: hidden;
   border-radius: 0.9rem;
   box-shadow: 0.25rem 0.45rem 1.25rem rgba(15, 23, 42, 0.22);
   position: relative;
   background: #020617;
-  transition: transform 380ms ease;
 }
-
-.kq-intern-card > .kq-intern-layer {
-  grid-column: 1 / 2;
-  grid-row: 1 / 2;
+.kq-intern-cover {
+  position: relative;
+  flex: 0 0 auto;
+  aspect-ratio: 16 / 9;
+  min-height: 7rem;
+  display: flex;
+  overflow: hidden;
+  background: #0f172a;
 }
-
 .kq-intern-bg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 480ms ease;
 }
-
 .kq-intern-badges {
   position: relative;
   z-index: 2;
+  width: 100%;
   align-self: flex-start;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 1rem 1.1rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.75rem;
   pointer-events: none;
 }
-
+.kq-intern-chip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.kq-intern-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  backdrop-filter: blur(6px);
+}
+.kq-intern-chip-featured {
+  flex: 0 0 auto;
+  background: rgba(245, 158, 11, 0.94);
+  color: #0f172a;
+  border-color: transparent;
+}
 .kq-intern-content {
   position: relative;
   z-index: 3;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 0.85rem;
-  align-self: flex-end;
-  height: 70%;
-  padding: 2.25rem 1.25rem 1.35rem;
-  background: linear-gradient(
-    180deg,
-    hsla(222, 47%, 5%, 0) 0%,
-    hsla(222, 47%, 5%, 0.68) 28%,
-    hsla(222, 47%, 5%, 0.96) 100%
-  );
+  padding: 1rem 1.1rem 1.1rem;
+  background: linear-gradient(180deg, #0b1226 0%, #020617 100%);
   color: #ffffff;
 }
-
-.kq-intern-card .kq-intern-title {
+.kq-intern-card .kq-intern-title,
+html:not(.dark) .kq-intern-card .kq-intern-title,
+html.dark .kq-intern-card .kq-intern-title {
   position: relative;
-  width: fit-content;
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.25;
   color: #ffffff;
   margin: 0 0 0.55rem;
+  overflow-wrap: anywhere;
 }
-
 .kq-intern-title::after {
   content: "";
-  position: absolute;
+  display: block;
   height: 0.25rem;
-  width: calc(100% + 1.25rem);
-  bottom: -0.45rem;
-  left: -1.25rem;
+  width: 3.5rem;
+  margin-top: 0.45rem;
   background-color: var(--intern-brand);
 }
-
 .kq-intern-actions {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: repeat(auto-fit, minmax(6.75rem, 1fr));
   align-items: stretch;
   gap: 0.6rem;
   width: 100%;
@@ -2170,7 +2199,6 @@ html.dark .kq-flash {
   visibility: visible;
   pointer-events: auto;
 }
-
 .kq-intern-btn {
   padding: 0.65rem 1rem;
   min-height: 2.75rem;
@@ -2188,67 +2216,27 @@ html.dark .kq-flash {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  transition: transform 180ms ease, filter 180ms ease;
+  white-space: nowrap;
 }
-
-.kq-intern-btn:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-}
-
+.kq-intern-btn:hover { filter: brightness(1.06); }
 .kq-intern-btn-ghost {
   padding: 0.65rem 0.95rem;
   min-height: 2.75rem;
   border-radius: 0.45rem;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.55);
   color: #f8fafc;
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  transition: background 180ms ease;
+  white-space: nowrap;
 }
-
-.kq-intern-btn-ghost:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-
-@media (any-hover: hover) and (any-pointer: fine) {
-  .kq-intern-content {
-    transition: transform 420ms ease-out;
-  }
-
-  .kq-intern-card:hover,
-  .kq-intern-card:focus-within {
-    transform: scale(1.025);
-  }
-
-  .kq-intern-card:hover .kq-intern-content,
-  .kq-intern-card:focus-within .kq-intern-content {
-    transform: translateY(0);
-  }
-
-  .kq-intern-card:hover .kq-intern-bg,
-  .kq-intern-card:focus-within .kq-intern-bg {
-    transform: scale(1.22);
-  }
-
-  .kq-intern-card:hover .kq-intern-title::after,
-  .kq-intern-card:focus-within .kq-intern-title::after {
-    opacity: 1;
-    transform: scaleX(1);
-    transform-origin: left;
-    transition-delay: 120ms;
-  }
-}
-
+.kq-intern-btn-ghost:hover { background: rgba(255, 255, 255, 0.16); }
 @media (max-width: 640px) {
-  .kq-intern-card { height: 25.5rem; }
-  .kq-intern-content { height: 76%; padding: 1.6rem 0.9rem 0.95rem; gap: 0.6rem; }
+  .kq-intern-content { padding: 0.9rem; gap: 0.65rem; }
   .kq-intern-card .kq-intern-title { font-size: 1rem; }
-  .kq-intern-badges { padding: 0.75rem; }
-  .kq-intern-actions { grid-template-columns: 1fr auto; gap: 0.45rem; }
+  .kq-intern-badges { padding: 0.6rem; }
+  .kq-intern-actions { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); gap: 0.45rem; }
   .kq-intern-btn, .kq-intern-btn-ghost { font-size: 0.72rem; padding: 0.6rem 0.55rem; white-space: nowrap; }
 }
 

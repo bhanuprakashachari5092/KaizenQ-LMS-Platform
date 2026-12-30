@@ -92,6 +92,9 @@ export const StudentInternshipsTab: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    // Admin posts/publishes an internship -> display updates automatically.
+    const unsub = internshipService.subscribeOpenInternships(() => { void loadData(); });
+    return unsub;
   }, []);
 
   const domains = useMemo(() => {

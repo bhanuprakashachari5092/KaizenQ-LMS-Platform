@@ -27,21 +27,21 @@ export const InternshipCard: React.FC<InternshipCardProps> = ({
 
   return (
     <article className="kq-intern-card">
-      <img
-        className="kq-intern-layer kq-intern-bg"
-        src={getInternshipCover(internship)}
-        alt={`${internship.title} internship cover`}
-        loading="lazy"
-        decoding="async"
-      />
-
-      <div className="kq-intern-layer kq-intern-badges">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-950/75 text-white border border-white/20 backdrop-blur-sm">
+      <div className="kq-intern-cover">
+        <img
+          className="kq-intern-bg"
+          src={getInternshipCover(internship)}
+          alt={`${internship.title} internship cover`}
+          loading="lazy"
+          decoding="async"
+        />
+        <div className="kq-intern-badges">
+        <div className="kq-intern-chip-row">
+          <span className="kq-intern-chip bg-slate-950/75 text-white border-white/20">
             {internship.domain}
           </span>
           <span
-            className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide border backdrop-blur-sm ${
+            className={`kq-intern-chip ${
               isRemote
                 ? 'bg-emerald-950/80 text-emerald-300 border-emerald-400/40'
                 : isHybrid
@@ -54,14 +54,15 @@ export const InternshipCard: React.FC<InternshipCardProps> = ({
         </div>
 
         {internship.isFeatured && (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/90 text-slate-950 shadow-sm">
+          <span className="kq-intern-chip kq-intern-chip-featured">
             <Sparkles className="w-3 h-3" />
             Featured
           </span>
         )}
+        </div>
       </div>
 
-      <div className="kq-intern-layer kq-intern-content">
+      <div className="kq-intern-content">
         <div>
           <h3 className="kq-intern-title line-clamp-2">{internship.title}</h3>
 

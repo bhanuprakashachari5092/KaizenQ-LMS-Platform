@@ -13,7 +13,8 @@ import { paymentService } from '@/services/paymentService';
 // students/enrollments/payments reports, audit trail, role-gated access,
 // search + filters + CSV export — all real-time Firestore, no demo data.
 
-type Tab = 'pipeline' | 'tasks' | 'followups' | 'reports' | 'audit';
+type Tab = 'pipeline' | 'applicants' | 'tasks' | 'followups' | 'reports' | 'audit';
+interface Applicant { id: string; name: string; email: string; role: string; status: string; appliedAt: string; }
 
 const inputCls =
   'w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500';
@@ -37,6 +38,7 @@ export const AdminCrmErp: React.FC = () => {
   const [ownerFilter, setOwnerFilter] = useState('ALL');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [counts, setCounts] = useState({ students: 0, enrollments: 0, applications: 0, revenue: 0, payments: 0 });
+  const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [leadForm, setLeadForm] = useState<Partial<CrmLead>>({ stage: 'New', source: 'Manual', value: 0 });
   const [taskForm, setTaskForm] = useState<Partial<CrmTask>>({ priority: 'Medium', status: 'Open' });
   const [busy, setBusy] = useState(false);
@@ -69,8 +71,23 @@ export const AdminCrmErp: React.FC = () => {
           })), () => {}),
         onSnapshot(collection(db, 'enrollments'), (snap) =>
           setCounts((c) => ({ ...c, enrollments: snap.docs.filter((d) => alive(d.data())).length })), () => {}),
-        onSnapshot(collection(db, 'internship_applications'), (snap) =>
-          setCounts((c) => ({ ...c, applications: snap.size })), () => {})
+        onSnapshot(collection(db, 'internship_applications'), (snap) => {
+          // Applicants data, real-time from the same collection student
+          // Apply writes to — name / role / status / count always match.
+          const list = snap.docs.map((d) => {
+            const r: any = d.data();
+            return {
+              id: d.id,
+              name: r.full_name || r.fullName || 'Student',
+              email: r.student_email || r.email || '',
+              role: r.internship_title || r.internshipTitle || 'Internship',
+              status: String(r.status || 'UNDER_REVIEW').toUpperCase(),
+              appliedAt: r.applied_at || r.appliedAt || '',
+            };
+          }).sort((a, b) => String(b.appliedAt).localeCompare(String(a.appliedAt)));
+          setApplicants(list);
+          setCounts((c) => ({ ...c, applications: list.length }));
+        }, () => {})
       );
     }
     return () => unsubs.forEach((u) => u());
@@ -185,10 +202,10 @@ export const AdminCrmErp: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {(['pipeline', 'tasks', 'followups', 'reports', 'audit'] as Tab[]).map((t) => (
+        {(['pipeline', 'applicants', 'tasks', 'followups', 'reports', 'audit'] as Tab[]).map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={tab === t ? btnCls : ghostCls}>
-            {t === 'pipeline' ? 'Leads Pipeline' : t === 'tasks' ? 'Tasks' : t === 'followups' ? 'Follow-ups' : t === 'reports' ? 'Reports' : 'Audit'}
+            {t === 'pipeline' ? 'Leads Pipeline' : t === 'applicants' ? `Applicants (${applicants.length})` : t === 'tasks' ? 'Tasks' : t === 'followups' ? 'Follow-ups' : t === 'reports' ? 'Reports' : 'Audit'}
           </button>
         ))}
       </div>
@@ -272,6 +289,24 @@ export const AdminCrmErp: React.FC = () => {
             {filteredLeads.length === 0 && <p className="text-sm text-slate-500">No leads match. Add a lead or clear the search/filters.</p>}
           </div>
         </>
+      )}
+
+      {tab === 'applicants' && (
+        <div className="space-y-2">
+          <p className="text-sm text-slate-500">Internship applicants — live from Firebase. Student Apply chesthe ikkada automatic ga kanipistundi.</p>
+          {applicants
+            .filter((a) => !search.trim() || [a.name, a.email, a.role, a.status].some((v) => v.toLowerCase().includes(search.trim().toLowerCase())))
+            .map((a) => (
+              <div key={a.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center gap-3">
+                <div className="flex-1 min-w-52">
+                  <p className="font-bold">{a.name}</p>
+                  <p className="text-xs text-slate-500">{a.role}{a.email ? ` · ${a.email}` : ''}{a.appliedAt ? ` · ${new Date(a.appliedAt).toLocaleDateString('en-IN')}` : ''}</p>
+                </div>
+                <span className="text-[11px] font-black px-2 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">{a.status}</span>
+              </div>
+            ))}
+          {applicants.length === 0 && <p className="text-sm text-slate-500">No applicants yet. Student Apply chesthe ikkada kanipistundi.</p>}
+        </div>
       )}
 
       {tab === 'tasks' && (

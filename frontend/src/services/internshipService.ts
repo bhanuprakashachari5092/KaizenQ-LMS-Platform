@@ -1,5 +1,5 @@
 import { apiClient, type ApiResponse } from './apiClient';
-import { collection, doc, getDoc, getDocs, limit as fsLimit, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit as fsLimit, onSnapshot, query, setDoc, deleteDoc, updateDoc, where } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, firebaseAuth } from '@/lib/firebase';
 import { DEFAULT_CAREER_OPENINGS } from './careersService';
@@ -156,7 +156,7 @@ function mapDbToInternship(row: any): Internship {
     learningOutcomes: toStringField(row.learning_outcomes ?? row.learningOutcomes),
     mentorName: row.mentor_name || row.mentorName || 'KaizenQ Engineering Mentor',
     mentorTitle: row.mentor_title || row.mentorTitle || 'Senior Principal Engineer',
-    status: row.status || (row.active === false ? 'DRAFT' : 'PUBLISHED'),
+    status: String(row.status || (row.active === false ? 'DRAFT' : 'PUBLISHED')).toUpperCase(),
     thumbnail: row.thumbnail || row.thumbnail_url || row.cover_image || row.coverImage || undefined,
     thumbnailPublicId: row.thumbnail_public_id || row.thumbnailPublicId || undefined,
     isFeatured: Boolean(row.is_featured ?? row.isFeatured ?? true),
@@ -191,11 +191,11 @@ function mapInternshipToDb(item: Partial<Internship> & { id: string }): Record<s
     curriculum: toStringArray(item.curriculum),
     responsibilities: toStringArray(item.responsibilities),
     learning_outcomes: toStringArray(item.learningOutcomes),
-    status: item.status || 'PUBLISHED',
+    status: String(item.status || 'PUBLISHED').toUpperCase(),
     thumbnail: item.thumbnail || '',
     thumbnail_public_id: item.thumbnailPublicId || '',
     is_featured: Boolean(item.isFeatured),
-    active: (item.status || 'PUBLISHED') === 'PUBLISHED' || item.status === 'OPEN',
+    active: ['PUBLISHED', 'OPEN'].includes(String(item.status || 'PUBLISHED').toUpperCase()),
     deadline: item.deadline || null,
     is_deleted: String(item.status || '').toUpperCase() === 'DELETED',
     created_at: item.createdAt || new Date().toISOString(),
@@ -217,6 +217,8 @@ function mapDbToApplication(row: any): InternshipApplication {
     phone: row.phone || '',
     college: row.college || '',
     degree: row.degree || '',
+    branch: row.branch || '',
+    graduationYear: row.graduation_year || row.graduationYear || '',
     currentYear: row.current_year || row.currentYear || '',
     skills: row.skills || '',
     resumeUrl: row.resume_url || row.resumeUrl,
@@ -484,6 +486,16 @@ export interface InternshipAnalytics {
   applicationsByOpportunity?: Record<string, number>;
 }
 
+async function getFirestoreDeletedInternshipIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!db) return ids;
+  try {
+    const snap = await getDocs(collection(db, 'deleted_internships'));
+    snap.docs.forEach((d) => ids.add(d.id));
+  } catch {}
+  return ids;
+}
+
 export const internshipService = {
   async getOpenInternships(params?: {
     search?: string;
@@ -496,6 +508,7 @@ export const internshipService = {
     size?: number;
   }) {
     const deletedIds = new Set(getDeletedOpportunityIds());
+    (await getFirestoreDeletedInternshipIds()).forEach((id) => deletedIds.add(id));
     const map = new Map<string, Internship>();
 
     DEFAULT_CAREER_OPENINGS.forEach((o) => {
@@ -590,6 +603,20 @@ export const internshipService = {
     };
   },
 
+  /**
+   * Real-time: Admin posts/publishes/unpublishes/deletes an opening in
+   * Firestore `internships`; student dashboard + public pages reload
+   * automatically, no refresh needed.
+   */
+  subscribeOpenInternships(onChange: () => void): () => void {
+    if (!db) return () => {};
+    let seen = 0;
+    const handler = () => { seen += 1; if (seen > 2) onChange(); };
+    const unsubA = onSnapshot(collection(db, 'internships'), handler, () => {});
+    const unsubB = onSnapshot(collection(db, 'deleted_internships'), handler, () => {});
+    return () => { unsubA(); unsubB(); };
+  },
+
   async getInternshipDetail(slugOrId: string): Promise<InternshipDetail> {
     const deletedIds = new Set(getDeletedOpportunityIds());
     if (deletedIds.has(slugOrId)) {
@@ -660,15 +687,22 @@ export const internshipService = {
       appliedAt: new Date().toISOString(),
     };
 
+    let apiSaved = false;
     try {
       const res = await apiClient.post<ApiResponse<InternshipApplication>>('/careers/apply', payload);
       if (res.data?.data) {
+        apiSaved = true;
         newApp.id = res.data.data.id || newApp.id;
         newApp.referenceNumber = res.data.data.referenceNumber || newApp.referenceNumber;
       }
     } catch {}
 
-    // Persist to Cloud Firestore (`internship_applications`)
+    // Persist to Cloud Firestore (`internship_applications`) — the same
+    // collection Admin Internships and Admin CRM/ERP read in real time.
+    // A failed save must never look like success: if neither the API nor
+    // Firestore stored the applicant, throw so the student can retry
+    // instead of Admin silently never seeing the application.
+    let firestoreSaved = false;
     if (db) {
       try {
         const dbPayload = {
@@ -682,6 +716,8 @@ export const internshipService = {
           phone: newApp.phone,
           college: newApp.college,
           degree: newApp.degree,
+          branch: newApp.branch || '',
+          graduation_year: newApp.graduationYear || '',
           current_year: newApp.currentYear,
           skills: newApp.skills || '',
           resume_url: newApp.resumeUrl || null,
@@ -694,11 +730,23 @@ export const internshipService = {
           applied_at: newApp.appliedAt,
         };
         await setDoc(doc(db, 'internship_applications', newApp.id), dbPayload, { merge: true });
+        const saved = await getDoc(doc(db, 'internship_applications', newApp.id));
+        if (!saved.exists() || (saved.data() as any).full_name !== newApp.fullName) {
+          throw new Error('Application could not be verified in Firebase.');
+        }
+        firestoreSaved = true;
       } catch (fsErr) {
         console.warn('[InternshipService] Firestore application save notice:', fsErr);
       }
     }
 
+    if (!apiSaved && !firestoreSaved) {
+      throw new Error(
+        'Your application could not be saved to KaizenQ Admin. Please check your connection and tap Apply again.'
+      );
+    }
+
+    // Local copy is only a cache after a verified server/Firestore save.
     const existing = readLocalArray<InternshipApplication>(LOCAL_STORAGE_APPLICATIONS_KEY);
     writeLocalArray(LOCAL_STORAGE_APPLICATIONS_KEY, [
       newApp,
@@ -950,6 +998,7 @@ export const internshipService = {
 
   async adminGetInternships(_params?: { page?: number; size?: number }) {
     const deletedIds = new Set(getDeletedOpportunityIds());
+    (await getFirestoreDeletedInternshipIds()).forEach((id) => deletedIds.add(id));
     const map = new Map<string, Internship>();
 
     DEFAULT_CAREER_OPENINGS.forEach((o) => {
@@ -1053,7 +1102,9 @@ export const internshipService = {
   async syncCatalogInternshipsToFirebase(): Promise<{ synced: number; unchanged: number; failed: string[] }> {
     assertFirestoreReady(db, 'Syncing internships to Firebase');
     const result = { synced: 0, unchanged: 0, failed: [] as string[] };
+    const tombstoned = await getFirestoreDeletedInternshipIds();
     for (const opening of DEFAULT_CAREER_OPENINGS as Internship[]) {
+      if (tombstoned.has(opening.id)) { result.unchanged += 1; continue; }
       try {
         const snap = await getDoc(doc(db!, 'internships', opening.id));
         if (snap.exists()) { result.unchanged += 1; continue; }
@@ -1078,6 +1129,7 @@ export const internshipService = {
       updatedAt: new Date().toISOString(),
     };
     await this.writeInternshipVerified(restored, 'Restoring the opening');
+    if (db) { try { await deleteDoc(doc(db, 'deleted_internships', restored.id)); } catch {} }
     unmarkOpportunityAsDeletedLocally(restored.id);
     saveCustomOpportunityLocally(restored);
     return restored;
@@ -1172,18 +1224,23 @@ export const internshipService = {
     try { existing = await this.adminGetInternshipById(id); } catch {}
     if (existing) backupAdminRecord('internship', id, existing);
 
-    // Soft-delete tombstone first, verified by read-back. The document is
-    // kept with status DELETED so Undo works and the catalogue opening
-    // cannot resurrect on another device. Local state changes only after
-    // Firebase confirms — a blocked delete stays visible with an error.
-    const tombstone: Internship = {
-      ...(existing || ({} as Internship)),
-      id,
-      title: existing?.title || 'Deleted opening',
-      status: 'DELETED',
-      updatedAt: new Date().toISOString(),
-    } as Internship;
-    await this.writeInternshipVerified(tombstone, 'Deleting the opening');
+    // Manoj 30 Dec 2026: Admin delete must delete in Firebase also.
+    // Hard-delete the Firestore `internships/{id}` document and verify it
+    // is gone. A small tombstone in `deleted_internships/{id}` (id only,
+    // no visible copy) stops the built-in catalogue / sync from ever
+    // resurrecting it on student/public pages. Undo restores from the
+    // backup taken above and removes the tombstone.
+    assertFirestoreReady(db, 'Deleting the opening');
+    try {
+      await setDoc(doc(db!, 'deleted_internships', id), {
+        id, deleted_at: new Date().toISOString(),
+      });
+      await deleteDoc(doc(db!, 'internships', id));
+      const gone = await getDoc(doc(db!, 'internships', id));
+      if (gone.exists()) throw new Error('Opening still exists in Firebase after delete.');
+    } catch (err) {
+      throw adminWriteError('Deleting the opening', err);
+    }
 
     markOpportunityAsDeletedLocally(id);
     try {
@@ -1255,10 +1312,9 @@ export const internshipService = {
       } catch {}
     }
 
-    readLocalArray<InternshipApplication>(LOCAL_STORAGE_APPLICATIONS_KEY).forEach((a) => {
-      if (!map.has(a.id)) map.set(a.id, a);
-    });
-
+    // Admin applicants come only from the API / Firestore
+    // `internship_applications` — never this browser's local cache,
+    // so Admin counts match real student applications.
     let list = Array.from(map.values()).sort(
       (a, b) => new Date(b.appliedAt).getTime() - new Date(a.appliedAt).getTime()
     );

@@ -115,6 +115,13 @@ export const CareersPage: React.FC = () => {
     loadInternships();
   }, [activeTab, selectedDomain, selectedDepartment, selectedMode]);
 
+  useEffect(() => {
+    // Admin posts/publishes an internship -> display updates automatically.
+    const unsub = internshipService.subscribeOpenInternships(() => { void loadInternships(); });
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     loadInternships();
