@@ -20,7 +20,7 @@ import {
   appendTranscript, conversationReply, dailyChatReply, detectConversationIntent,
   communicationFeedback, extractTrailingAnanyaChat,
   extractResumeName, extractStatedName, recognitionErrorMessage, resolveCandidateName,
-  spokenFirstName,
+  spokenFirstName, warmAnswerAck, warmEncouragement,
 } from '@/services/ananyaConversation';
 import {
   checkAnanyaLlmConfigured, isGeneralChat, tryAnanyaLlmReply, type ChatTurn,
@@ -884,7 +884,7 @@ export const AiInterviewerPage: React.FC = () => {
     if (testingVoice) { stopSpeaking(); setTestingVoice(false); return; }
     setTestingVoice(true);
     speak(
-      `Hello${candidateName ? ` ${candidateName}` : ''}. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. If you can hear me clearly, we are ready to begin.`,
+      `Hi${candidateName ? ` ${candidateName}` : ''}, it is lovely to talk with you. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. If you can hear me clearly, relax, we are ready to begin together.`,
       () => { setTestingVoice(false); setVoiceTested(true); },
       selectedVoiceURI || undefined,
     );
@@ -924,10 +924,15 @@ export const AiInterviewerPage: React.FC = () => {
     engineRef.current = new AdaptiveEngine({ seed, qTable: savedQ });
     setAdaptiveNote(profile.skills.length ? `Resume skills found: ${profile.skills.join(', ')}. Adaptive engine on: ML scoring + RL question selection.` : 'No resume skills found — role questions only. Adaptive engine on: ML scoring + RL question selection.');
     if (voiceOn && qs[0]) {
+      const greetStyle = memoryRef.current.languageStyle;
       say(
-        `Hello${candidateName ? ` ${candidateName}` : ''}, and a very warm welcome. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. ` +
-        `Please relax and be comfortable. I have gone through your resume, and I will ask you ${qs.length} questions for the ${ROLES.find((r) => r.id === role)?.label || 'selected'} role, one by one. ` +
-        `Please answer in your own simple words, just like a real interview. Shall we begin? ${qs[0].question}`,
+        greetStyle === 'telugish'
+          ? `Hi${candidateName ? ` ${candidateName}` : ''}, mee tho matladatam naaku chala santosham. Nenu ${INTERVIEWER_NAME}, mee KaizenQ interviewer ni. ` +
+            `Relax ga, comfortable ga undandi, meeru naa close friend laga free ga matladandi. Mee resume chusanu, ${ROLES.find((r) => r.id === role)?.label || 'selected'} role ki ${qs.length} questions okati tarvata okati aduguthanu. ` +
+            `Meeru mee simple words lo, real interview laga cheppandi. Nenu vintunnanu, meeru cheyagalaru. Start cheddama? ${qs[0].question}`
+          : `Hi${candidateName ? ` ${candidateName}` : ''}, it is lovely to talk with you, and a very warm welcome. I am ${INTERVIEWER_NAME}, your KaizenQ interviewer. ` +
+            `Please relax and be comfortable, speak freely like with a close friend. I have gone through your resume, and I will ask you ${qs.length} questions for the ${ROLES.find((r) => r.id === role)?.label || 'selected'} role, one by one. ` +
+            `Please answer in your own simple words, just like a real interview. I am listening to you, and you can do this. Shall we begin together? ${qs[0].question}`,
         'greeting',
       );
     }
@@ -974,7 +979,9 @@ export const AiInterviewerPage: React.FC = () => {
       return;
     }
     setIndex(next);
-    const text = `Sure${candidateName ? `, ${candidateName}` : ''}. I will ask from your resume only. ${qs[next].question}`;
+    const text = memoryRef.current.languageStyle === 'telugish'
+      ? `Tappakunda${candidateName ? `, ${candidateName}` : ''}, mee resume nunchi matrame aduguthanu. Relax ga cheppandi. ${qs[next].question}`
+      : `Of course${candidateName ? `, ${candidateName}` : ''}, I will ask from your resume only. Relax and answer freely. ${qs[next].question}`;
     setVoiceNote(`Ananya: ${text}`);
     if (voiceOn) say(text, 'feedback');
   };
@@ -1035,7 +1042,7 @@ export const AiInterviewerPage: React.FC = () => {
         setShowExplain(false);
         autoListenRef.current = voiceOn && micOnRef.current;
         setSubmitting(false);
-        const followUpText = `Thank you${candidateName ? `, ${candidateName}` : ''}. One follow-up question. ${followUp.question}`;
+        const followUpText = `${warmAnswerAck(candidateName, memoryRef.current.languageStyle, index, 'followup')} ${followUp.question}`;
         setVoiceNote(`Ananya: ${followUpText}`);
         if (voiceOn) say(followUpText, 'feedback'); else setAiState('listening');
         return;
@@ -1053,7 +1060,10 @@ export const AiInterviewerPage: React.FC = () => {
         const weak = finalSummary.weakTopics.length
           ? ` Topics to improve: ${[...new Set(finalSummary.weakTopics)].join(', ')}.`
           : ' You covered every topic well.';
-        const finalText = `Thank you${candidateName ? `, ${candidateName}` : ''}, that was my last question. Here is your final evaluation from all your answers. Your total score is ${finalSummary.total} out of ${finalSummary.max}, that is ${finalSummary.percent} percent. ${comm}${weak} Please see your full report on the screen. All the best for your preparation.`;
+        const finalStyle = memoryRef.current.languageStyle;
+        const finalText = finalStyle === 'telugish'
+          ? `Thank you${candidateName ? `, ${candidateName}` : ''}, adi naa last question. Mee tho matladatam naaku chala santosham. ${warmEncouragement(candidateName, finalStyle, index)} Ippudu mee anni answers nunchi final evaluation cheptanu. Mee total score ${finalSummary.total} out of ${finalSummary.max}, ante ${finalSummary.percent} percent. ${comm}${weak} Screen mida full report chudandi. Mee preparation ki all the best, meeru tappakunda improve avutharu.`
+          : `Thank you${candidateName ? `, ${candidateName}` : ''}, that was my last question. It was lovely talking with you. ${warmEncouragement(candidateName, finalStyle, index)} Here is your final evaluation from all your answers. Your total score is ${finalSummary.total} out of ${finalSummary.max}, that is ${finalSummary.percent} percent. ${comm}${weak} Please see your full report on the screen. All the best for your preparation, I truly believe you will keep improving.`;
         setVoiceNote(`Ananya: ${finalText}`);
         if (voiceOn) say(finalText, 'closing');
         setStage('result');
@@ -1083,7 +1093,7 @@ export const AiInterviewerPage: React.FC = () => {
         setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn && micOnRef.current;
-        const ackText = `Thank you${candidateName ? `, ${candidateName}` : ''}. Next question. ${ordered[next].question}`;
+        const ackText = `${warmAnswerAck(candidateName, memoryRef.current.languageStyle, index, 'next')} ${ordered[next].question}`;
         setVoiceNote(`Ananya: ${ackText}`);
         if (voiceOn) say(ackText, 'feedback'); else setAiState('listening');
       }
@@ -1103,7 +1113,7 @@ export const AiInterviewerPage: React.FC = () => {
       const words = answerRef.current.trim().split(/\s+/).filter(Boolean).length;
       if (stageRef.current === 'interview' && listeningRef.current
         && !speakingRef.current && words >= 8) {
-        setVoiceNote('Ananya: Thank you, I heard your answer.');
+        setVoiceNote(`Ananya: Thank you${candidateName ? `, ${candidateName}` : ''}, I heard your answer, you are doing well.`);
         submitAnswerRef.current();
       }
     }, 5000);
@@ -1158,7 +1168,7 @@ export const AiInterviewerPage: React.FC = () => {
         candidateName: effectiveName, languageStyle: style,
       })
       : dailyChatReply(transcript, {
-        question: current?.question, candidateName: effectiveName,
+        question: current?.question, candidateName: effectiveName, languageStyle: style,
       }, turn);
     autoListenRef.current = voiceOnRef.current && micOnRef.current;
     // Known daily chat / intents: instant local reply. Unknown common
@@ -1189,8 +1199,8 @@ export const AiInterviewerPage: React.FC = () => {
       }
       if (!reply) {
         reply = style === 'telugish'
-          ? `Artham ayindi${effectiveName ? `, ${effectiveName}` : ''}, meeru cheppedi vintunnanu. Sare, mana interview ki vaddam. ${current?.question || ''}`
-          : `I understand${effectiveName ? `, ${effectiveName}` : ''}, I am listening to you. Now, back to your interview. ${current?.question || ''}`;
+          ? `Artham ayindi${effectiveName ? `, ${effectiveName}` : ''}, meeru cheppedi baaga vintunnanu, meeru free ga matladandi. Sare, mana interview ki vaddam. ${current?.question || ''}`
+          : `I understand${effectiveName ? `, ${effectiveName}` : ''}, I am listening to you carefully, please speak freely. Now, back to your interview together. ${current?.question || ''}`;
       }
     }
     chatHistoryRef.current = [

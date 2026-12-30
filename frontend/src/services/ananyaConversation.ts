@@ -7,7 +7,8 @@
 export type ConversationIntent =
   | 'greeting' | 'how-are-you' | 'can-you-hear' | 'repeat' | 'explain'
   | 'slower' | 'dont-understand' | 'ready' | 'thanks' | 'bye'
-  | 'nervous' | 'give-minute' | 'voice-nice' | 'where-from' | 'sorry' | 'okay' | null;
+  | 'nervous' | 'give-minute' | 'voice-nice' | 'where-from' | 'sorry' | 'okay'
+  | 'personal-boundary' | null;
 
 const clean = (text: string) =>
   ` ${text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
@@ -111,6 +112,13 @@ export function detectConversationIntent(raw: string): ConversationIntent {
   if (!words.length || words.length > 9) return null;
   const has = (...phrases: string[]) => phrases.some((p) => text.includes(` ${p} `) || text.trim() === p);
 
+  // Warm but professional: personal/romantic/contact requests get a kind
+  // boundary and a gentle return to the interview, never a romantic reply.
+  if (has('i love you', 'love you', 'marry me', 'will you marry me', 'be my girlfriend',
+      'be my boyfriend', 'be my wife', 'be my husband', 'date me', 'kiss me', 'hug me',
+      'your phone number', 'your whatsapp number', 'your number', 'nee number ivvu',
+      'mee number ivvu', 'personal number'))
+    return 'personal-boundary';
   if (has('bye', 'goodbye', 'good bye', 'see you')) return 'bye';
   if (has('i am nervous', "i'm nervous", 'nervous', 'i am scared', 'i am tense', 'tension', 'i am shy'))
     return 'nervous';
@@ -178,6 +186,64 @@ export function extractTrailingAnanyaChat(raw: string):
   return null;
 }
 
+
+/**
+ * Close, friendly, lovely warmth — always inside professional interview
+ * boundaries. Ananya encourages by the student's own name, mirrors their
+ * Telugish/English style, and never sounds cold or robotic. Encouragement
+ * is about effort and confidence only: it never hints at a score, never
+ * leaks a rubric point, and final evaluation still comes only at the end.
+ */
+export function warmEncouragement(
+  candidateName?: string, languageStyle?: 'telugish' | 'english', turn = 0,
+): string {
+  const first = spokenFirstName(candidateName);
+  const who = first ? `, ${first}` : '';
+  const telugish = [
+    `Meeru baaga try chestunnaru${who}, alage confident ga continue cheyandi.`,
+    `Chala baagundi${who}, meeru free ga matladutunte naaku santosham.`,
+    `Meeru cheyagalaru${who}, slow ga, simple words tho cheppandi, nenu vintunnanu.`,
+    `Super${who}, mee effort naaku nachindi. Alage munduku vellandi.`,
+  ];
+  const english = [
+    `You are doing well${who}, please keep going with the same confidence.`,
+    `That was lovely to hear${who}, I enjoy listening to you.`,
+    `You can do this${who}, speak slowly in simple words, I am listening carefully.`,
+    `Wonderful effort${who}, keep this energy, I am with you.`,
+  ];
+  const options = languageStyle === 'telugish' ? telugish : english;
+  return options[Math.abs(turn) % options.length];
+}
+
+/** Warm acknowledgement after an answer — encouragement, never a score. */
+export function warmAnswerAck(
+  candidateName?: string, languageStyle?: 'telugish' | 'english', turn = 0,
+  kind: 'next' | 'followup' = 'next',
+): string {
+  const first = spokenFirstName(candidateName);
+  const who = first ? `, ${first}` : '';
+  const encouragement = warmEncouragement(candidateName, languageStyle, turn);
+  if (languageStyle === 'telugish') {
+    return kind === 'followup'
+      ? `Thank you${who}, meeru cheppindi baaga vinnanu. ${encouragement} Inko chinna follow-up question aduguthanu.`
+      : `Thank you${who}, meeru cheppindi baaga vinnanu. ${encouragement} Sare, next question ki velldam.`;
+  }
+  return kind === 'followup'
+    ? `Thank you${who}, I listened to you carefully. ${encouragement} Let me ask you one small follow-up question.`
+    : `Thank you${who}, I listened to you carefully. ${encouragement} Now, let us go to the next question.`;
+}
+
+/** Kind professional boundary for personal/romantic/contact requests. */
+export function warmBoundaryReply(
+  candidateName?: string, languageStyle?: 'telugish' | 'english',
+): string {
+  const first = spokenFirstName(candidateName);
+  const who = first ? `, ${first}` : '';
+  return languageStyle === 'telugish'
+    ? `Thank you${who}, meeru chala sweet ga matladutunnaru. Nenu mee KaizenQ interviewer ni, anduke manam professional ga, friendly ga interview practice mida focus cheddam. Mee career growth ye naaku important.`
+    : `Thank you${who}, you are speaking very sweetly. I am your KaizenQ interviewer, so let us stay friendly and professional and focus on your interview practice. Your career growth is what matters to me.`;
+}
+
 export interface ConversationContext {
   question?: string;
   explain?: string;
@@ -192,18 +258,22 @@ export interface ConversationContext {
 /** Ananya's spoken reply for a conversational intent, returning to the question. */
 export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx: ConversationContext): string {
   const back = ctx.question
-    ? ` Let us continue. ${ctx.question}`
-    : ' Let us continue with the interview.';
+    ? (ctx.languageStyle === 'telugish'
+      ? ` Sare, mana interview continue cheddam. ${ctx.question}`
+      : ` Now, let us continue together. ${ctx.question}`)
+    : (ctx.languageStyle === 'telugish'
+      ? ' Sare, mana interview continue cheddam.'
+      : ' Now, let us continue with the interview together.');
   switch (intent) {
     case 'greeting': {
       const first = spokenFirstName(ctx.candidateName);
       if (ctx.languageStyle === 'telugish') {
         return first
-          ? `Hi ${first}, ela unnaru? Nenu Ananya, mee tho matladatam chala santosham. Relax ga, free ga matladandi.${back}`
+          ? `Hi ${first}, ela unnaru? Nenu Ananya, mee tho matladatam naaku chala santosham. Meeru naa close friend laga relax ga, free ga matladandi, nenu vintunnanu.${back}`
           : `Hi, ela unnaru? Nenu Ananya, mee tho matladatam chala santosham. Relax ga, free ga matladandi.${back}`;
       }
       return first
-        ? `Hi ${first}, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`
+        ? `Hi ${first}, how are you? I am Ananya, it is lovely to talk with you. Please relax and speak freely, like with a close friend, I am listening to you.${back}`
         : `Hi, how are you? I am Ananya, nice to talk with you. Please relax and speak freely.${back}`;
     }
     case 'how-are-you': {
@@ -212,17 +282,39 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
         ? `Nenu bagunnanu${first ? `, ${first}` : ''}, adiginanduku thank you. Meeru comfortable ga unnara?${back}`
         : `I am doing well, thank you for asking${first ? `, ${first}` : ''}. I hope you are comfortable.${back}`;
     }
-    case 'can-you-hear':
-      return `Yes, I can hear you clearly. Please go ahead with your answer.${back}`;
-    case 'repeat':
-      return ctx.question ? `Of course. ${ctx.question}` : 'Of course. Let us continue.';
+    case 'can-you-hear': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Avunu${first ? `, ${first}` : ''}, mee voice naaku clear ga vinipistundi. Meeru free ga cheppandi, nenu vintunnanu.${back}`
+        : `Yes${first ? `, ${first}` : ''}, I can hear you clearly and I am listening to you. Please speak freely.${back}`;
+    }
+    case 'repeat': {
+      const first = spokenFirstName(ctx.candidateName);
+      const lead = ctx.languageStyle === 'telugish'
+        ? `Tappakunda${first ? `, ${first}` : ''}, malli slow ga cheptanu.`
+        : `Of course${first ? `, ${first}` : ''}, I will say it again slowly for you.`;
+      return ctx.question ? `${lead} ${ctx.question}` : `${lead}${back}`;
+    }
     case 'explain':
-    case 'dont-understand':
-      return `No problem, let me explain simply. ${ctx.explain || 'Answer from your own experience, in simple words.'}${ctx.hint ? ` Hint: ${ctx.hint}` : ''}${back}`;
-    case 'slower':
-      return `Of course, I will speak slowly now.${back}`;
-    case 'ready':
-      return `Great, let us begin.${back}`;
+    case 'dont-understand': {
+      const first = spokenFirstName(ctx.candidateName);
+      const lead = ctx.languageStyle === 'telugish'
+        ? `Parledu${first ? `, ${first}` : ''}, nenu simple ga explain chestanu.`
+        : `No problem at all${first ? `, ${first}` : ''}, let me explain it simply for you.`;
+      return `${lead} ${ctx.explain || 'Answer from your own experience, in simple words.'}${ctx.hint ? ` Hint: ${ctx.hint}` : ''}${back}`;
+    }
+    case 'slower': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Tappakunda${first ? `, ${first}` : ''}, ippati nunchi slow ga, clear ga matladuthanu.${back}`
+        : `Of course${first ? `, ${first}` : ''}, I will speak slowly and clearly for you now.${back}`;
+    }
+    case 'ready': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Super${first ? `, ${first}` : ''}, meeru ready ga unnaru, naaku santosham. Relax ga start cheddam.${back}`
+        : `Lovely${first ? `, ${first}` : ''}, I am happy you are ready. Relax, we will do this together.${back}`;
+    }
     case 'thanks': {
       const first = spokenFirstName(ctx.candidateName);
       return ctx.languageStyle === 'telugish'
@@ -235,19 +327,43 @@ export function conversationReply(intent: Exclude<ConversationIntent, null>, ctx
         ? `Nervous ga anipinchadam normal ye${first ? `, ${first}` : ''}. Slow ga breath teesukondi. Tondara ledu, simple words chaalu.${back}`
         : `It is completely okay to feel nervous${first ? `, ${first}` : ''}. Take a slow breath. There is no hurry, and simple words are enough.${back}`;
     }
-    case 'give-minute':
-      return `Of course, take your time. I will wait here. When you are ready, just start speaking.${back}`;
-    case 'voice-nice':
-      return `Thank you, that is very kind of you. Let us make your answers sound just as confident.${back}`;
-    case 'where-from':
-      return `I am Ananya, your KaizenQ AI interviewer. I am here to practise with you like a real interviewer, and to help you improve.${back}`;
-    case 'sorry':
-      return `Please do not worry, no need to say sorry. Mistakes are part of practice.${back}`;
-    case 'okay':
-      return `Good.${back}`;
+    case 'give-minute': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Tappakunda${first ? `, ${first}` : ''}, time teesukondi. Nenu ikkade wait chestanu. Meeru ready ayinappudu free ga start cheyandi.${back}`
+        : `Of course${first ? `, ${first}` : ''}, take your time. I will wait here with you. When you are ready, just start speaking freely.${back}`;
+    }
+    case 'voice-nice': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Thank you${first ? `, ${first}` : ''}, meeru chala sweet ga chepparu. Mee answers kuda alage confident ga undela practice cheddam.${back}`
+        : `Thank you${first ? `, ${first}` : ''}, that is very sweet and kind of you. Let us make your answers sound just as confident.${back}`;
+    }
+    case 'where-from': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Nenu Ananya${first ? `, ${first}` : ''}, mee KaizenQ AI interviewer ni. Real interviewer laga mee tho practice cheyinchadaniki, meeru improve avadaniki nenu ikkada unnanu.${back}`
+        : `I am Ananya${first ? `, ${first}` : ''}, your KaizenQ AI interviewer. I am here to practise with you like a real interviewer and help you improve, step by step.${back}`;
+    }
+    case 'sorry': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Parledu${first ? `, ${first}` : ''}, sorry cheppalsina avasaram ledu. Mistakes practice lo normal ye, meeru free ga matladandi.${back}`
+        : `Please do not worry${first ? `, ${first}` : ''}, there is no need to say sorry. Mistakes are a normal part of practice, and I am here to support you.${back}`;
+    }
+    case 'okay': {
+      const first = spokenFirstName(ctx.candidateName);
+      return ctx.languageStyle === 'telugish'
+        ? `Baagundi${first ? `, ${first}` : ''}, meeru comfortable ga unnaru ani naaku santosham.${back}`
+        : `Good${first ? `, ${first}` : ''}, I am glad you are comfortable.${back}`;
+    }
+    case 'personal-boundary':
+      return `${warmBoundaryReply(ctx.candidateName, ctx.languageStyle)}${back}`;
     case 'bye': {
       const first = spokenFirstName(ctx.candidateName);
-      return `Goodbye${first ? `, ${first}` : ''}, and all the best for your preparation. You can tap End to see your result, or keep answering if you wish to continue.`;
+      return ctx.languageStyle === 'telugish'
+        ? `Bye${first ? `, ${first}` : ''}, mee tho matladatam naaku chala santosham. Mee preparation ki all the best, meeru tappakunda improve avutharu. Result chudataniki End tap cheyandi, lekapothe continue cheyandi.`
+        : `Goodbye${first ? `, ${first}` : ''}, it was lovely talking with you. All the best for your preparation, I truly believe you will keep improving. You can tap End to see your result, or keep answering if you wish to continue.`;
     }
     default:
       return back.trim();
@@ -311,13 +427,23 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   const has = (...phrases: string[]) => phrases.some((p) => text.includes(` ${p} `) || text.trim() === p);
   const name = spokenFirstName(ctx.candidateName);
   const back = ctx.question
-    ? pick([
-        ` Shall we continue? ${ctx.question}`,
-        ` Now, back to your interview. ${ctx.question}`,
+    ? pick(ctx.languageStyle === 'telugish' ? [
+        ` Sare, mana interview continue cheddam. ${ctx.question}`,
+        ` Ippudu, mana question ki vaddam. ${ctx.question}`,
+        ` Okay, kalisi continue cheddam. ${ctx.question}`,
+      ] : [
+        ` Shall we continue together? ${ctx.question}`,
+        ` Now, back to your interview, I am with you. ${ctx.question}`,
         ` Okay, let us continue together. ${ctx.question}`,
       ], turn)
-    : ' Shall we continue with the interview?';
+    : (ctx.languageStyle === 'telugish'
+      ? ' Sare, mana interview continue cheddam.'
+      : ' Shall we continue with the interview together?');
   const say = (options: string[]) => `${pick(options, turn)}${back}`;
+
+  // Personal/romantic/contact chat: kind boundary, professional focus.
+  if (detectConversationIntent(raw) === 'personal-boundary')
+    return say([warmBoundaryReply(ctx.candidateName, ctx.languageStyle)]);
 
   const stated = extractStatedName(raw);
   if (stated)
@@ -352,7 +478,7 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   if (has('i am tired', 'tired', 'alasipoya', 'sleepy', 'i want to sleep'))
     return say(['I understand, practice can feel tiring. Take a deep breath and relax your shoulders. We will go slowly, no pressure.']);
   if (has('i am happy', 'very happy', 'i am fine', 'i am good', 'bagunnanu', 'super', 'great', 'awesome', 'wonderful'))
-    return say(['That is lovely to hear. Keep this same positive energy in your answers, interviewers like it.',
+    return say([`That is lovely to hear${name ? `, ${name}` : ''}. Keep this same positive energy in your answers, interviewers like it.`,
       'Very good. Your confidence is showing. Let us use this energy well.']);
   if (has('i am sad', 'feeling sad', 'bad day', 'i failed', 'no job', 'job ledu', 'worried', 'i am worried', 'stress', 'tension ga undi'))
     return say([`I am sorry you are feeling like this${name ? `, ${name}` : ''}. Please do not lose hope. Small daily practice really changes results, and I am here with you.`,
@@ -362,8 +488,8 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   if (has('sing a song', 'song paadu', 'paata paadu', 'can you sing'))
     return say(['Ha ha, singing is not my strong point. But I can speak with you nicely and help you shine in interviews.']);
   if (has('you are beautiful', 'you look nice', 'you are sweet', 'you are kind', 'you are good', 'nice talking', 'i like you', 'i like talking'))
-    return say(['Thank you so much, that is very sweet of you. I also enjoy talking with you.',
-      'That made me smile, thank you. Let us make your interview answers equally impressive.']);
+    return say([`Thank you so much${name ? `, ${name}` : ''}, that is very sweet of you. I also enjoy talking with you as your interviewer.`,
+      `That made me smile, thank you${name ? `, ${name}` : ''}. Let us make your interview answers equally impressive.`]);
   if (has('where is kaizenq', 'what is kaizenq', 'about kaizenq'))
     return say(['KaizenQ is your learning platform for courses, practice and interview preparation. I am its AI interviewer, here to help you.']);
   if (has('how old are you', 'your age', 'nee age enti'))
@@ -381,9 +507,9 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
   if (has('see you tomorrow', 'repu kaluddam', 'tomorrow'))
     return say(['Sure, we can practise again tomorrow. Daily practice makes a big difference.']);
   if (has('are you married', 'married', 'your family', 'where is your home', 'your house'))
-    return say(['Ha ha, I am an AI interviewer from KaizenQ, so those things do not apply to me. But I am fully here for your practice.']);
+    return say([`Ha ha${name ? `, ${name}` : ''}, I am Ananya, your KaizenQ AI interviewer, so those things do not apply to me. But I am fully here, friendly and professional, for your practice.`]);
   if (has('i love you', 'love you'))
-    return say(['That is sweet, thank you. Let us keep our focus on your bright career and this interview.']);
+    return say([warmBoundaryReply(ctx.candidateName, ctx.languageStyle)]);
   if (has('who made you', 'who created you', 'evaru chesaru'))
     return say(['The KaizenQ team created me to help students like you practise interviews confidently.']);
   if (has('can we talk', 'talk to me', 'matladava', 'matladandi', 'just talk', 'chat with me'))

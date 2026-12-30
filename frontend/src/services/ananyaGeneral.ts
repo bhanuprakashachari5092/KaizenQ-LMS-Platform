@@ -364,6 +364,15 @@ export function generalChatReply(raw: string, ctx: GeneralChatContext): GeneralC
     : (style === 'telugish' ? ' Sare, mana interview continue cheddam.' : ' Shall we continue with the interview?');
   const hi = name ? `, ${name}` : '';
 
+  // Close and friendly, always professional: personal/romantic/contact
+  // requests get a kind boundary and return to interview practice.
+  if (/\b(i love you|love you|marry me|be my (girlfriend|boyfriend|wife|husband)|date me|kiss me|hug me|your (phone |whatsapp )?number|nee number|mee number)\b/i.test(text)) {
+    const body = style === 'telugish'
+      ? `Thank you${hi}, meeru chala sweet ga matladutunnaru. Nenu mee KaizenQ interviewer ni, anduke manam professional ga, friendly ga interview practice mida focus cheddam. Mee career growth ye naaku important.`
+      : `Thank you${hi}, you are speaking very sweetly. I am your KaizenQ interviewer, so let us stay friendly and professional and focus on your interview practice. Your career growth is what matters to me.`;
+    return { reply: `${body}${back}`, category: 'personal-boundary', variant: 0, topic: null, style };
+  }
+
   // Remembered-preference recall.
   if (/what do you remember|remember about me|naa gurinchi|na gurinchi|em telusu naa/i.test(text)) {
     const facts: string[] = [];
