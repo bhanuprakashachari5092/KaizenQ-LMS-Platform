@@ -11,7 +11,7 @@ export interface AtsResumeInput {
   certifications?: string[]; github?: string; linkedin?: string; website?: string;
 }
 export interface AtsCheck { id: string; label: string; points: number; max: number; evidence: string; fix?: string }
-export interface RoleFit { role: string; fitPercent: number; matched: string[]; missing: string[]; evidence: string }
+export interface RoleFit { role: string; fitPercent: number; matched: string[]; missing: string[]; evidence: string; mlSimilarity: number; classifierScore: number }
 export interface AtsReport {
   score: number; grade: string; checks: AtsCheck[];
   matchedKeywords: string[]; missingKeywords: string[];
@@ -74,6 +74,82 @@ export function detectSkills(text: string): string[] {
 const hasMetric = (s: string) => /\d+\s*(%|\+|users|students|clients|projects|ms|seconds|hours|x\b)/i.test(s);
 const ACTION = /\b(built|developed|designed|implemented|improved|reduced|increased|led|created|deployed|automated|optimised|optimized|delivered|trained|mentored)\b/i;
 
+
+// ---- Honest lightweight ML: TF-IDF + cosine similarity + Naive Bayes ----
+// Trained at runtime on the fixed role corpus below (deterministic, no server,
+// no randomness). Same resume -> same vectors -> same result, every time.
+const ROLE_DOCS: Record<string, string> = {
+  'AI Engineer': 'python generative ai llm rag retrieval augmented rest api git prompt embeddings vector database ai products agents evaluation',
+  'GenAI Engineer': 'python generative ai genai llm rag langchain prompt engineering agents embeddings vector database evaluation fine tuning',
+  'Machine Learning Engineer': 'python machine learning data analysis sql statistics models training features sklearn prediction git ml models',
+  'Data Scientist': 'python statistics machine learning sql data analysis excel hypothesis experiments modelling insights',
+  'Data Analyst': 'sql excel data analysis python power bi tableau statistics dashboards reports insights business',
+  'Frontend Developer': 'html css javascript react typescript ui responsive components tailwind next.js web interface',
+  'Backend Developer': 'node.js express sql rest api git linux server database authentication backend services',
+  'Full Stack Developer': 'react node.js javascript sql rest api git frontend backend database web application',
+  'Java Developer': 'java spring boot sql rest api git testing backend microservices object oriented',
+  'Python Developer': 'python django fastapi sql rest api git linux backend scripting automation',
+  'Mobile App Developer': 'flutter dart android kotlin rest api firebase git ui/ux mobile application',
+  'UI/UX Designer': 'ui/ux figma html css javascript react design wireframe prototype user interface experience',
+  'QA / Test Engineer': 'testing qa selenium jest java sql git linux rest api test cases automation quality',
+  'Cloud / DevOps Engineer': 'aws azure docker linux git python sql cloud deployment ci cd infrastructure kubernetes',
+};
+const STOP = new Set('the and for with you your are our will have has from this that work team years experience'.split(' '));
+export function tokenize(text: string): string[] {
+  return text.toLowerCase().replace(/[^a-z0-9+#./ ]+/g, ' ').split(/\s+/)
+    .map(t => t.replace(/^\.+|\.+$/g, '')).filter(t => t.length > 1 && !STOP.has(t));
+}
+type Vec = Map<string, number>;
+function tfidfVectors(docs: string[][]): Vec[] {
+  const df = new Map<string, number>();
+  docs.forEach(d => new Set(d).forEach(t => df.set(t, (df.get(t) || 0) + 1)));
+  const N = docs.length;
+  return docs.map(d => {
+    const tf = new Map<string, number>();
+    d.forEach(t => tf.set(t, (tf.get(t) || 0) + 1));
+    const v: Vec = new Map();
+    tf.forEach((c, t) => v.set(t, (1 + Math.log(c)) * (Math.log((N + 1) / ((df.get(t) || 0) + 1)) + 1)));
+    return v;
+  });
+}
+export function cosine(a: Vec, b: Vec): number {
+  let dot = 0, na = 0, nb = 0;
+  a.forEach((v, t) => { na += v * v; const w = b.get(t); if (w) dot += v * w; });
+  b.forEach(v => { nb += v * v; });
+  return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+}
+// Multinomial Naive Bayes over role corpus: P(role | resume tokens)
+function naiveBayesScores(tokens: string[]): Map<string, number> {
+  const roles = Object.keys(ROLE_DOCS);
+  const vocab = new Set<string>(); const counts = new Map<string, Map<string, number>>(); const totals = new Map<string, number>();
+  roles.forEach(role => {
+    const c = new Map<string, number>(); let tot = 0;
+    tokenize(ROLE_DOCS[role]).forEach(t => { c.set(t, (c.get(t) || 0) + 1); vocab.add(t); tot++; });
+    counts.set(role, c); totals.set(role, tot);
+  });
+  const logp = new Map<string, number>();
+  roles.forEach(role => {
+    let lp = Math.log(1 / roles.length);
+    const c = counts.get(role)!; const denom = totals.get(role)! + vocab.size;
+    tokens.forEach(t => { if (vocab.has(t)) lp += Math.log(((c.get(t) || 0) + 1) / denom); });
+    logp.set(role, lp);
+  });
+  const max = Math.max(...logp.values());
+  const exps = roles.map(r => Math.exp(logp.get(r)! - max));
+  const sum = exps.reduce((a, b) => a + b, 0) || 1;
+  return new Map(roles.map((r, i) => [r, exps[i] / sum]));
+}
+export function mlRoleScores(resumePlainText: string): Map<string, { similarity: number; classifier: number }> {
+  const roles = Object.keys(ROLE_DOCS);
+  const resumeTokens = tokenize(resumePlainText);
+  const vectors = tfidfVectors([resumeTokens, ...roles.map(r => tokenize(ROLE_DOCS[r]))]);
+  const nb = naiveBayesScores(resumeTokens);
+  return new Map(roles.map((role, i) => [role, {
+    similarity: Math.round(cosine(vectors[0], vectors[i + 1]) * 1000) / 1000,
+    classifier: Math.round((nb.get(role) || 0) * 1000) / 1000,
+  }]));
+}
+
 export function analyzeResume(r: AtsResumeInput, jobDescription = ''): AtsReport {
   const text = resumeText(r);
   const skills = detectSkills(text);
@@ -135,18 +211,26 @@ export function analyzeResume(r: AtsResumeInput, jobDescription = ''): AtsReport
 
   const score = checks.reduce((a, c) => a + c.points, 0);
   const grade = score >= 85 ? 'Strong' : score >= 70 ? 'Good' : score >= 50 ? 'Needs work' : 'Weak';
+  const ml = mlRoleScores(text);
   const roles: RoleFit[] = ROLE_CATALOG.map(({ role, core }) => {
     const matched = core.filter(s => skills.includes(s));
     const missing = core.filter(s => !skills.includes(s));
+    const coverage = matched.length / core.length;
+    const m = ml.get(role) || { similarity: 0, classifier: 0 };
+    // ML fit = 55% proven core-skill coverage + 30% TF-IDF cosine + 15% Naive Bayes
+    const fitPercent = matched.length === 0 ? 0
+      : Math.min(100, Math.round(100 * (0.55 * coverage + 0.30 * Math.min(1, m.similarity * 1.6) + 0.15 * Math.min(1, m.classifier * 3))));
     return {
-      role, fitPercent: Math.round(100 * matched.length / core.length), matched, missing,
-      evidence: matched.length ? `Matched ${matched.length}/${core.length} core skills: ${matched.join(', ')}` : 'No core skills matched yet',
+      role, fitPercent, matched, missing, mlSimilarity: m.similarity, classifierScore: m.classifier,
+      evidence: matched.length
+        ? `Matched ${matched.length}/${core.length} core skills: ${matched.join(', ')} · ML text similarity ${Math.round(m.similarity * 100)}%`
+        : 'No core skills matched yet',
     };
-  }).filter(x => x.fitPercent >= 34)
+  }).filter(x => x.matched.length >= 2 && x.fitPercent >= 30)
     .sort((a, b) => b.fitPercent - a.fitPercent || a.role.localeCompare(b.role))
     .slice(0, 5);
   return {
     score, grade, checks, matchedKeywords, missingKeywords, roles,
-    note: 'Fixed rubric, no randomness: same resume always gives the same score. This checks resume quality and keyword fit; it cannot guarantee shortlisting.',
+    note: 'Fixed rubric + ML (TF-IDF cosine similarity and Naive Bayes role classifier), no randomness: same resume always gives the same score and role ranking. This checks resume quality and keyword fit; it cannot guarantee shortlisting.',
   };
 }

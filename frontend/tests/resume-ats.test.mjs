@@ -38,7 +38,8 @@ test('role fit from real skills: AI Engineer top for GenAI resume', () => {
 test('frontend resume suggests Frontend, not AI', () => {
   const r = analyzeResume({ skills: ['HTML', 'CSS', 'JavaScript', 'React', 'TypeScript', 'Git'] });
   assert.equal(r.roles[0].role, 'Frontend Developer');
-  assert.equal(r.roles[0].fitPercent, 100);
+  assert.ok(r.roles[0].fitPercent >= 80, `fit ${r.roles[0].fitPercent}`);
+  assert.ok(r.roles[0].mlSimilarity > 0.3);
 });
 test('JD keyword match and missing keywords exact', () => {
   const r = analyzeResume(strong, 'Need Python, LangChain, Docker and RAG experience');
@@ -54,4 +55,14 @@ test('adding real evidence never lowers score', () => {
   const a = analyzeResume({ fullName: 'A B' }).score;
   const b = analyzeResume({ fullName: 'A B', email: 'a@b.com', skills: ['Python'] }).score;
   assert.ok(b > a);
+});
+
+test('ML matching: data resume ranks Data roles above Frontend', () => {
+  const r = analyzeResume({ skills: ['SQL','Excel','Data Analysis','Python','Power BI','Statistics'], summary: 'data analyst dashboards sql excel reports business insights statistics' });
+  assert.ok(['Data Analyst','Data Scientist'].includes(r.roles[0].role), r.roles[0].role);
+  assert.ok(r.roles[0].classifierScore >= 0);
+});
+test('ML deterministic and empty resume no roles', () => {
+  assert.deepEqual(analyzeResume(strong).roles, analyzeResume(strong).roles);
+  assert.equal(analyzeResume({}).roles.length, 0);
 });

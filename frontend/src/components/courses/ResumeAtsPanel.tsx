@@ -43,7 +43,7 @@ export const ResumeAtsPanel: React.FC<{ resume: AtsResumeInput }> = ({ resume })
         ))}
       </div>
       <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2 pt-1">
-        <Briefcase className="w-4 h-4 text-indigo-500" /> Job roles you fit (from your real skills)
+        <Briefcase className="w-4 h-4 text-indigo-500" /> Job roles you fit (ML matching from your real skills)
       </h4>
       {report.roles.length === 0 ? (
         <p className="text-xs text-slate-500">Add your real skills and projects above — role suggestions appear automatically from evidence, never guessed.</p>
@@ -52,7 +52,7 @@ export const ResumeAtsPanel: React.FC<{ resume: AtsResumeInput }> = ({ resume })
           {report.roles.map(r => (
             <div key={r.role} className="p-3 rounded-xl border border-indigo-100 dark:border-zinc-800 bg-indigo-50/50 dark:bg-zinc-950">
               <div className="flex justify-between text-xs font-bold text-slate-900 dark:text-white">
-                <span>{r.role}</span><span className="text-indigo-600">{r.fitPercent}% fit</span>
+                <span>{r.role}</span><span className="text-indigo-600">{r.fitPercent}% ML fit</span>
               </div>
               <div className="h-1.5 mt-1.5 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
                 <div className="h-full bg-indigo-500" style={{ width: `${r.fitPercent}%` }} />
