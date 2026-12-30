@@ -442,10 +442,10 @@ const SKILL_QUESTIONS: Record<string, Q> = {
     ['Non-blocking / async handling', ['async', 'non-blocking', 'event', 'fast']],
     ['Use case: APIs / backend', ['api', 'backend', 'real-time', 'chat']],
   ]],
-  Firebase: ['Firebase', 'What is Firebase? What did you use it for?', 'Firebase is a Google backend service. Explain your use.', 'Think: login, database, hosting without own server.', [
+  Firebase: ['Firebase', 'What is Firebase? How does it work, and why do developers use it?', 'Firebase is a Google backend service. Explain your use.', 'Think: login, database, hosting without own server.', [
     ['Backend-as-a-service by Google', ['google', 'backend', 'service']],
     ['Auth / database / hosting', ['auth', 'firestore', 'database', 'hosting', 'login']],
-    ['Own project use mentioned', ['project', 'used', 'app', 'website']],
+    ['Why: no own server to manage', ['server', 'manage', 'fast', 'scale', 'cost']],
   ]],
   Git: ['Git', 'What is Git? Difference between commit and push?', 'Git saves code history. Commit vs push — explain.', 'Think: commit = save at home, push = send to GitHub.', [
     ['Version control / history', ['version', 'history', 'track', 'changes']],
@@ -457,15 +457,17 @@ const SKILL_QUESTIONS: Record<string, Q> = {
     ['Unsupervised finds patterns/groups', ['unsupervised', 'cluster', 'group', 'pattern']],
     ['Example given', ['spam', 'customer', 'example', 'price']],
   ]],
-  RAG: ['RAG Project', 'In your RAG work, how did search find the right document?', 'Explain your search step in simple words.', 'Think: keywords, vectors, or both?', [
-    ['Documents split into chunks', ['chunk', 'split', 'parts']],
-    ['Search by keyword/vector similarity', ['keyword', 'vector', 'similar', 'bm25', 'embedding']],
-    ['Top results given as context', ['top', 'context', 'result', 'answer']],
+  RAG: ['RAG', 'What is RAG? How does it work step by step, and why do we use it?', 'Definition, steps, then why it is useful.', 'Search first, then answer from found documents.', [
+    ['Retrieval: search documents first', ['retriev', 'search', 'document', 'fetch']],
+    ['Documents split into chunks / indexed', ['chunk', 'split', 'index', 'embedding', 'vector']],
+    ['LLM answers using found context', ['context', 'generate', 'answer', 'llm']],
+    ['Why: reduces wrong answers / hallucination', ['hallucin', 'wrong', 'accurate', 'correct', 'source']],
   ]],
-  LLM: ['LLM Use', 'How did you use an LLM in your project?', 'Explain where the LLM helped in your project.', 'Think: chat, summary, or question answering?', [
-    ['Clear use case', ['chat', 'answer', 'summary', 'generate', 'tutor']],
-    ['Prompt / input given', ['prompt', 'input', 'question']],
-    ['Output checked / handled', ['check', 'output', 'error', 'fallback']],
+  LLM: ['LLM', 'What is an LLM? How does it generate an answer, and why is it useful?', 'Definition, how it works, then one use.', 'It predicts the next word again and again.', [
+    ['Large model trained on text data', ['train', 'large', 'text', 'data']],
+    ['Predicts next token / word', ['predict', 'next word', 'token', 'probability']],
+    ['Uses prompt context', ['context', 'prompt', 'input']],
+    ['Useful example', ['chat', 'summary', 'answer', 'generate', 'code']],
   ]],
   DBMS: ['Normalisation', 'What is normalisation? Why do we do it?', 'Normalisation organises tables. Why is it needed?', 'Think: same data repeated many times is a problem.', [
     ['Organises tables/columns', ['organis', 'organiz', 'table', 'structure']],
@@ -512,10 +514,180 @@ const SKILL_QUESTIONS: Record<string, Q> = {
     ['DataFrame table structure', ['dataframe', 'table', 'rows', 'columns']],
     ['Clean/filter/group data', ['clean', 'filter', 'group', 'missing']],
   ]],
-  'Generative AI': ['GenAI Use', 'Where can Generative AI help in a real company?', 'Give two real company uses of Generative AI.', 'Think: customer support, documents, code help.', [
-    ['Customer support / chatbot', ['support', 'chatbot', 'customer']],
-    ['Content / document / code help', ['document', 'content', 'code', 'summary']],
+  'Generative AI': ['GenAI Use', 'What is Generative AI? How does it work, and where is it used?', 'Give two real company uses of Generative AI.', 'Think: customer support, documents, code help.', [
+    ['Creates new content', ['create', 'generate', 'new content', 'produce']],
+    ['Learns patterns from data', ['pattern', 'learn', 'data', 'train']],
+    ['Real use: support / document / code', ['support', 'chatbot', 'document', 'content', 'code', 'summary']],
     ['Saves time / cost point', ['time', 'cost', 'fast', 'productivity']],
+  ]],
+
+  JavaScript: ['JavaScript', 'What is JavaScript? How does it run in a web page, and why is it needed?', 'Definition, how, why.', 'HTML shows, CSS styles, JavaScript acts.', [
+    ['Programming language of the browser', ['language', 'browser', 'web']],
+    ['Makes pages interactive / dynamic', ['interactive', 'dynamic', 'click', 'event', 'dom']],
+    ['Async work with promises/fetch', ['async', 'promise', 'fetch', 'await']],
+    ['Example given', ['button', 'form', 'example', 'counter']],
+  ]],
+  'Deep Learning': ['Deep Learning', 'What is Deep Learning? How is it different from Machine Learning?', 'Definition, then difference.', 'Many layers of a neural network.', [
+    ['Neural networks with many layers', ['neural', 'layer', 'network']],
+    ['Learns features automatically from raw data', ['feature', 'automatic', 'raw', 'data']],
+    ['Needs large data / compute', ['large data', 'gpu', 'compute', 'many examples']],
+    ['Example: image / speech / language', ['image', 'speech', 'language', 'example']],
+  ]],
+  NumPy: ['NumPy', 'What is NumPy? Why is it faster than a normal Python list?', 'Definition, then why fast.', 'Arrays stored together in memory.', [
+    ['Library for arrays / numbers', ['array', 'librar', 'numeric', 'number']],
+    ['Vectorised operations, no slow loops', ['vector', 'loop', 'fast', 'operation']],
+    ['Same data type, compact memory', ['type', 'memory', 'compact']],
+    ['Example use', ['matrix', 'data', 'example', 'calculation']],
+  ]],
+  'Spring Boot': ['Spring Boot', 'What is Spring Boot? Why do Java developers use it for APIs?', 'Definition, then why.', 'Ready-made setup, less configuration.', [
+    ['Framework to build Java web apps / APIs', ['framework', 'java', 'api', 'web']],
+    ['Auto-configuration, less setup', ['auto', 'configuration', 'setup', 'starter']],
+    ['Embedded server runs the app', ['embedded', 'server', 'tomcat', 'run']],
+    ['Example endpoint idea', ['endpoint', 'controller', 'example', 'rest']],
+  ]],
+  AWS: ['AWS', 'What is AWS? Name two services and what they do.', 'Cloud definition, then services.', 'Rent computers and storage on internet.', [
+    ['Cloud platform by Amazon', ['cloud', 'amazon', 'internet']],
+    ['Compute service e.g. EC2 / Lambda', ['ec2', 'lambda', 'compute', 'server']],
+    ['Storage / database e.g. S3 / RDS', ['s3', 'rds', 'storage', 'database']],
+    ['Why: scale and pay as you use', ['scale', 'pay', 'cost', 'demand']],
+  ]],
+  OOP: ['OOP', 'What is OOP? Explain encapsulation and inheritance with one example.', 'Definition, then two pillars.', 'Class is design, object is real thing.', [
+    ['Code organised as classes and objects', ['class', 'object']],
+    ['Encapsulation hides internal data', ['encapsulation', 'hide', 'private', 'data']],
+    ['Inheritance reuses parent class', ['inheritance', 'parent', 'reuse', 'extends']],
+    ['Example given', ['example', 'car', 'student', 'animal']],
+  ]],
+  Excel: ['Excel', 'What is Excel used for in data work? Explain a formula or pivot table.', 'Use, then one feature.', 'Rows, columns, formulas.', [
+    ['Spreadsheet for table data', ['spreadsheet', 'table', 'rows', 'columns']],
+    ['Formulas calculate values', ['formula', 'calculate', 'sum', 'average']],
+    ['Pivot / filter summarises data', ['pivot', 'filter', 'summar', 'group']],
+    ['Example given', ['sales', 'marks', 'example', 'report']],
+  ]],
+  'Power BI': ['Power BI', 'What is Power BI? How does a dashboard help a company?', 'Definition, then why dashboard.', 'Charts from business data.', [
+    ['Business intelligence / dashboard tool', ['dashboard', 'business', 'report', 'visual']],
+    ['Connects to data sources', ['connect', 'source', 'excel', 'database', 'data']],
+    ['Charts update with fresh data', ['refresh', 'update', 'chart', 'live']],
+    ['Helps decisions with numbers', ['decision', 'insight', 'sales', 'trend']],
+  ]],
+  TensorFlow: ['TensorFlow', 'What is TensorFlow? How do you train a model with it?', 'Definition, then training steps.', 'Define model, feed data, adjust weights.', [
+    ['Library for machine / deep learning', ['librar', 'deep learning', 'neural', 'model']],
+    ['Model learns from training data', ['train', 'data', 'learn']],
+    ['Loss and optimiser update weights', ['loss', 'optim', 'weight', 'gradient']],
+    ['Example use', ['image', 'prediction', 'example', 'classification']],
+  ]],
+  PyTorch: ['PyTorch', 'What is PyTorch? What is a tensor?', 'Definition, then tensor.', 'Tensor is a multi-dimension array.', [
+    ['Deep learning library / framework', ['deep learning', 'librar', 'framework', 'neural']],
+    ['Tensor = multi-dimension array of numbers', ['tensor', 'array', 'dimension', 'number']],
+    ['Autograd calculates gradients', ['autograd', 'gradient', 'backward']],
+    ['Example use', ['image', 'model', 'example', 'training']],
+  ]],
+  'scikit-learn': ['scikit-learn', 'What is scikit-learn? How do you train and test a model with it?', 'Definition, then steps.', 'Fit on train, predict on test.', [
+    ['Machine learning library for Python', ['machine learning', 'librar', 'python']],
+    ['Fit model on training data', ['fit', 'train', 'data']],
+    ['Predict and measure accuracy on test data', ['predict', 'accuracy', 'test', 'score']],
+    ['Example algorithm', ['regression', 'classification', 'tree', 'example']],
+  ]],
+  Express: ['Express', 'What is Express? How does a route handle a request?', 'Definition, then route flow.', 'Request comes, route replies.', [
+    ['Web framework for Node.js', ['framework', 'node', 'server', 'backend']],
+    ['Routes match URL and method', ['route', 'url', 'get', 'post', 'method']],
+    ['Middleware runs between request and response', ['middleware', 'request', 'response']],
+    ['Example endpoint', ['endpoint', 'example', '/users', 'api']],
+  ]],
+  Angular: ['Angular', 'What is Angular? How is it different from React?', 'Definition, then difference.', 'Full framework vs library.', [
+    ['Frontend framework by Google', ['framework', 'google', 'frontend']],
+    ['Components with TypeScript', ['component', 'typescript']],
+    ['Built-in routing / forms / http', ['routing', 'forms', 'http', 'built-in', 'builtin']],
+    ['React is a library, Angular is a framework', ['library', 'framework', 'difference']],
+  ]],
+  Vue: ['Vue', 'What is Vue? Why do developers like it for web pages?', 'Definition, then why.', 'Reactive data updates the page.', [
+    ['Frontend framework for user interfaces', ['framework', 'ui', 'user interface', 'frontend']],
+    ['Reactive data updates view automatically', ['reactive', 'update', 'automatically', 'data']],
+    ['Components reuse page pieces', ['component', 'reuse']],
+    ['Example given', ['example', 'form', 'list', 'page']],
+  ]],
+  Flutter: ['Flutter', 'What is Flutter? How does one code base run on Android and iOS?', 'Definition, then how.', 'Widgets drawn by its own engine.', [
+    ['UI toolkit by Google for apps', ['google', 'app', 'ui', 'toolkit']],
+    ['One Dart code base, many platforms', ['dart', 'android', 'ios', 'platform', 'single']],
+    ['Everything is a widget', ['widget']],
+    ['Hot reload speeds development', ['hot reload', 'fast', 'develop']],
+  ]],
+  Django: ['Django', 'What is Django? Explain model, view and template.', 'Definition, then MVT.', 'Model data, view logic, template page.', [
+    ['Python web framework', ['python', 'framework', 'web']],
+    ['Model defines database structure', ['model', 'database', 'table']],
+    ['View handles request logic', ['view', 'logic', 'request']],
+    ['Template shows the page', ['template', 'html', 'page']],
+  ]],
+  Flask: ['Flask', 'What is Flask? When do you choose it over Django?', 'Definition, then choice.', 'Small and light vs full framework.', [
+    ['Light Python web framework', ['python', 'framework', 'light', 'micro']],
+    ['Routes handle URLs', ['route', 'url', 'request']],
+    ['Choose for small apps / APIs', ['small', 'api', 'simple', 'choose']],
+    ['Example given', ['example', 'endpoint', 'app']],
+  ]],
+  FastAPI: ['FastAPI', 'What is FastAPI? Why is it called fast?', 'Definition, then why fast.', 'Async plus automatic validation.', [
+    ['Python framework to build APIs', ['python', 'api', 'framework']],
+    ['Async support handles many requests', ['async', 'request', 'concurrent']],
+    ['Type hints validate data automatically', ['type', 'validat', 'pydantic']],
+    ['Auto API documentation', ['documentation', 'docs', 'swagger', 'openapi']],
+  ]],
+  'Agentic AI': ['Agentic AI', 'What is an AI agent? How does it plan and use tools?', 'Definition, then plan and tools.', 'Goal, plan, act, check.', [
+    ['AI system that works toward a goal', ['goal', 'task', 'autonomous', 'agent']],
+    ['Plans steps before acting', ['plan', 'steps', 'decide']],
+    ['Uses tools / APIs to act', ['tool', 'api', 'search', 'call']],
+    ['Checks result and corrects itself', ['check', 'result', 'correct', 'feedback']],
+  ]],
+  'Prompt Engineering': ['Prompt Engineering', 'What is prompt engineering? How do you write a good prompt?', 'Definition, then good prompt rules.', 'Clear task, context, format, example.', [
+    ['Designing input instructions for an LLM', ['prompt', 'instruction', 'llm', 'input']],
+    ['Clear task and context', ['clear', 'task', 'context']],
+    ['Output format specified', ['format', 'json', 'list', 'structure']],
+    ['Example improves output', ['example', 'few-shot', 'sample']],
+  ]],
+  'Hybrid Search': ['Hybrid Search', 'What is hybrid search? Why combine keyword search and vector search?', 'Definition, then why combine.', 'Exact words plus meaning.', [
+    ['Combines keyword and vector search', ['keyword', 'vector', 'combine', 'both']],
+    ['Keyword finds exact terms like names / codes', ['exact', 'term', 'bm25', 'name']],
+    ['Vector finds similar meaning', ['meaning', 'similar', 'embedding', 'semantic']],
+    ['Merged ranking gives better results', ['rank', 'result', 'better', 'score']],
+  ]],
+  'Next.js': ['Next.js', 'What is Next.js? What is server-side rendering?', 'Definition, then SSR.', 'Page made on server first.', [
+    ['React framework for web apps', ['react', 'framework', 'web']],
+    ['SSR renders page on server', ['server', 'render', 'ssr']],
+    ['Faster first load / better SEO', ['fast', 'seo', 'load', 'google']],
+    ['File-based routing', ['routing', 'file', 'page', 'route']],
+  ]],
+  Vercel: ['Vercel', 'What is Vercel? How does deployment work from GitHub?', 'Definition, then deploy flow.', 'Push code, site goes live.', [
+    ['Hosting platform for frontend apps', ['hosting', 'frontend', 'deploy', 'platform']],
+    ['Connects GitHub repo, builds on push', ['github', 'push', 'build', 'automatic']],
+    ['Preview link for every change', ['preview', 'link', 'branch']],
+    ['Environment variables hold secrets', ['environment', 'variable', 'secret', 'env']],
+  ]],
+  Render: ['Render', 'What is Render? Why does a free backend sleep, and how do you handle it?', 'Definition, then sleep problem.', 'No traffic, server pauses.', [
+    ['Cloud platform to host backend services', ['cloud', 'backend', 'host', 'server']],
+    ['Free service sleeps when idle', ['sleep', 'idle', 'free', 'pause']],
+    ['First request is slow while waking', ['slow', 'wake', 'first request', 'delay']],
+    ['Handle with retry / loading message', ['retry', 'loading', 'wait', 'timeout']],
+  ]],
+  Supabase: ['Supabase', 'What is Supabase? How is it different from Firebase?', 'Definition, then difference.', 'Postgres SQL vs NoSQL documents.', [
+    ['Backend platform with Postgres database', ['postgres', 'database', 'backend']],
+    ['Auth, storage and APIs included', ['auth', 'storage', 'api']],
+    ['SQL tables and relations', ['sql', 'table', 'relation']],
+    ['Firebase is NoSQL documents', ['firebase', 'nosql', 'document']],
+  ]],
+  'Tailwind CSS': ['Tailwind CSS', 'What is Tailwind CSS? How is utility-first styling different from normal CSS?', 'Definition, then difference.', 'Small classes directly in HTML.', [
+    ['Utility-first CSS framework', ['utility', 'css', 'framework', 'class']],
+    ['Style with small classes in markup', ['class', 'html', 'markup', 'small']],
+    ['Responsive prefixes for screen sizes', ['responsive', 'screen', 'mobile', 'md:']],
+    ['Example class given', ['flex', 'p-4', 'text-', 'example']],
+  ]],
+  Vite: ['Vite', 'What is Vite? Why is it faster than older bundlers?', 'Definition, then why fast.', 'Serves modules directly in development.', [
+    ['Build tool / dev server for frontend', ['build', 'dev server', 'frontend', 'tool']],
+    ['Native ES modules in development', ['module', 'es', 'browser', 'native']],
+    ['Hot module replacement updates instantly', ['hot', 'hmr', 'instant', 'update']],
+    ['Production build is optimised', ['production', 'optim', 'bundle']],
+  ]],
+  Postman: ['Postman', 'What is Postman? How do you test an API with it?', 'Definition, then testing steps.', 'Send request, check response.', [
+    ['Tool to test APIs', ['test', 'api', 'tool']],
+    ['Send GET / POST with headers and body', ['get', 'post', 'header', 'body', 'request']],
+    ['Check status code and JSON response', ['status', 'json', 'response', '200']],
+    ['Collections / environments reuse tests', ['collection', 'environment', 'reuse', 'variable']],
   ]],
 };
 
@@ -625,7 +797,9 @@ export function isResumeQuestionsCommand(text: string): boolean {
   return /\b(ask|give|start|switch|change|move|next)\b[^.]{0,40}\b(resume|cv)\b/.test(t)
     || /\bquestions?\b[^.]{0,30}\b(based on|from|about)\b[^.]{0,20}\b(my )?(resume|cv)\b/.test(t)
     || /\b(resume|cv) (based )?questions?\b/.test(t)
-    || /\bna resume\b/.test(t);
+    || /\bna resume\b/.test(t)
+    || /\b(ask|give|start)\b[^.]{0,40}\b(technical|theoretical|theory|skill)\b[^.]{0,30}\bquestions?\b/.test(t)
+    || /\b(technical|theoretical) questions?\b[^.]{0,30}\b(skills?|resume|cv)\b/.test(t);
 }
 
 // Specific follow-up: always names the exact resume item of the current
@@ -640,7 +814,7 @@ export function resumeFollowUp(current: InterviewQuestion, missingLabels: string
     achievement: `For "${ref}", what was your personal contribution, and what did you learn from it?`,
     education: `From ${ref}, give one subject you actually used in a project or job, with that example.`,
     strength: `You mentioned ${ref} in your resume. Tell one difficult situation where you used it, and the result.`,
-    skill: `Your resume lists ${ref}. Where exactly did you use ${ref} in your work or project? Give that example.`,
+    skill: `Let us stay on ${ref} theory. Explain how ${ref} works step by step, why we use it, and give one clear example.`,
     role: `Give one real example of ${ref} from your studies or work, and the result.`,
   };
   return {
@@ -648,8 +822,12 @@ export function resumeFollowUp(current: InterviewQuestion, missingLabels: string
     id: `${current.id}-followup`,
     topic: `${current.topic} (follow-up)`,
     question: bySource[current.source] || bySource.role,
-    explain: `Answer only about ${ref}: your action, then the result.`,
-    hint: 'Situation, your action, then the result.',
+    explain: current.source === 'skill'
+      ? `Theory only about ${ref}: how it works, why it is used, one example.`
+      : `Answer only about ${ref}: your action, then the result.`,
+    hint: current.source === 'skill'
+      ? 'How it works first, then why it is useful, then one example.'
+      : 'Situation, your action, then the result.',
     keyPoints: current.keyPoints.filter((k) => missingLabels.includes(k.label)),
   };
 }
@@ -689,21 +867,41 @@ export function buildInterview(
     return rank(a) - rank(b);
   });
   const anchor = profile.projects[0] || profile.experience?.[0]?.company || '';
+  // Technical THEORETICAL questions from resume skills: definition, how it
+  // works, why it is used, one example. The curated bank gives each skill
+  // its own theory question + fixed rubric; variant 1 goes one level deeper
+  // (problem it solves, example, limitation) on the same resume skill.
   const skillQ = (skill: string, i: number, variant: number): InterviewQuestion => {
     const bank = SKILL_QUESTIONS[skill];
     const base = bank ? q('skill', i, bank) : null;
+    if (variant === 0) {
+      return {
+        id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-theory`,
+        topic: skill, source: 'skill', resumeRef: skill,
+        question: base
+          ? `Your resume lists ${skill}. ${base.question}`
+          : `Your resume lists ${skill}. What is ${skill}? Explain how it works and why it is used, with one example.`,
+        explain: `Answer in theory order: definition of ${skill}, how it works, why it is used, then one example.`,
+        hint: 'Definition first, then how it works, then why it is useful, then one example.',
+        keyPoints: base?.keyPoints || [
+          { label: 'Definition', keywords: ['is a', 'means', 'used to', 'tool', 'language', 'framework', 'library'] },
+          { label: 'How it works', keywords: ['works', 'step', 'process', 'input', 'output'] },
+          { label: 'Why it is used', keywords: ['because', 'helps', 'useful', 'fast', 'easy', 'problem'] },
+          { label: 'Example', keywords: ['example', 'for example', 'like'] },
+        ],
+      };
+    }
     return {
-      id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${variant}`,
+      id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-theory-deep`,
       topic: skill, source: 'skill', resumeRef: skill,
-      question: variant === 0
-        ? `Your resume lists ${skill}${anchor ? ` and ${anchor}` : ''}. Where exactly did you use ${skill}${anchor ? ` in ${anchor}` : ''}, and what did it do?`
-        : `Your resume lists ${skill}. Explain ${skill} in your own simple words, with one example from your resume work.`,
-      explain: `Answer about ${skill} from your own resume work, with one real example.`,
-      hint: 'Where you used it, what it did, then the result.',
-      keyPoints: base?.keyPoints || [
-        { label: 'Where used', keywords: ['used', 'project', 'work', 'built', ...significantWords(anchor)] },
-        { label: 'What it did', keywords: ['helped', 'feature', 'answer', 'data', 'user'] },
-        { label: 'Example / result', keywords: ['example', 'result', 'live', 'improved', 'learned'] },
+      question: `Your resume lists ${skill}. What problem does ${skill} solve, where should we use it, and what is one limitation of ${skill}? Give one example.`,
+      explain: `Theory only about ${skill}: problem, correct use, one limitation, one example.`,
+      hint: 'Problem first, then where to use it, then one limitation, then one example.',
+      keyPoints: [
+        { label: 'Problem it solves', keywords: ['problem', 'solve', 'need', 'difficult', 'manual'] },
+        { label: 'Where to use it', keywords: ['use', 'when', 'project', 'app', 'website', 'data'] },
+        { label: 'One limitation', keywords: ['limitation', 'limit', 'drawback', 'cost', 'slow', 'not good', 'problem'] },
+        { label: 'Example', keywords: ['example', 'for example', 'like'] },
       ],
     };
   };
@@ -741,19 +939,21 @@ export function buildInterview(
   const edu = personal.find((x) => x.source === 'education');
   const str = personal.find((x) => x.source === 'strength');
   if (exp) first.push(exp);
-  if (profile.projects[0]) first.push(projectQ(profile.projects[0], 0, 0));
-  if (ach) first.push(ach);
   if (skills[0]) first.push(skillQ(skills[0], 0, 0));
-  if (edu) first.push(edu);
-  if (str) first.push(str);
-  if (profile.projects[1]) first.push(projectQ(profile.projects[1], 1, 0));
   if (skills[1]) first.push(skillQ(skills[1], 1, 0));
+  if (profile.projects[0]) first.push(projectQ(profile.projects[0], 0, 0));
+  if (skills[2]) first.push(skillQ(skills[2], 2, 0));
+  if (ach) first.push(ach);
+  if (skills[3]) first.push(skillQ(skills[3], 3, 0));
+  if (edu) first.push(edu);
   const rest: InterviewQuestion[] = [
+    ...skills.slice(4).map((sk, i) => skillQ(sk, i + 4, 0)),
+    ...(str ? [str] : []),
+    ...(profile.projects[1] ? [projectQ(profile.projects[1], 1, 0)] : []),
     ...profile.projects.slice(2).map((n, i) => projectQ(n, i + 2, 0)),
-    ...skills.slice(2).map((sk, i) => skillQ(sk, i + 2, 0)),
+    ...skills.map((sk, i) => skillQ(sk, i, 1)),
     ...deeper,
     ...profile.projects.map((n, i) => projectQ(n, i, 1)),
-    ...skills.map((sk, i) => skillQ(sk, i, 1)),
     ...profile.projects.map((n, i) => projectQ(n, i, 2)),
   ];
   const picked: InterviewQuestion[] = [];

@@ -298,6 +298,10 @@ export const AiInterviewerPage: React.FC = () => {
   const [aiSpeaking, setAiSpeaking] = useState(false);
   const [aiState, setAiState] = useState<'idle' | 'greeting' | 'asking' | 'listening' | 'thinking' | 'feedback' | 'closing'>('idle');
   const followUpsDoneRef = useRef<Set<string>>(new Set());
+  // All answers are collected silently; evaluation happens ONLY at the end
+  // (final voice + report), never after every question.
+  const allAnswersRef = useRef<{ text: string; durationSec?: number }[]>([]);
+  const [finalCommText, setFinalCommText] = useState('');
   const engineRef = useRef<AdaptiveEngine | null>(null);
   const [adaptiveNote, setAdaptiveNote] = useState('');
   const [voiceNote, setVoiceNote] = useState('');
@@ -908,6 +912,8 @@ export const AiInterviewerPage: React.FC = () => {
     answerStartRef.current = null;
     lastChatHandledRef.current = { text: '', at: 0 };
     followUpsDoneRef.current = new Set();
+    allAnswersRef.current = [];
+    setFinalCommText('');
     // ML + RL adaptive engine (contextual bandit). Q-values persist locally.
     let savedQ = {};
     const qKey = `kaizenq_interviewer_qtable_${memoryUserKey}`;
@@ -1006,7 +1012,7 @@ export const AiInterviewerPage: React.FC = () => {
     const submittedAnswer = answerRef.current || answer;
     const answerDurationSec = answerStartRef.current ? (Date.now() - answerStartRef.current) / 1000 : undefined;
     answerStartRef.current = null;
-    const commText = communicationFeedback(submittedAnswer, answerDurationSec);
+    allAnswersRef.current = [...allAnswersRef.current, { text: submittedAnswer, durationSec: answerDurationSec }];
     const result = scoreAnswer(current, submittedAnswer);
     // Realistic follow-up: one gentle follow-up when a key point is missing.
     const missingPoint = result.missing[0];
@@ -1029,16 +1035,27 @@ export const AiInterviewerPage: React.FC = () => {
         setShowExplain(false);
         autoListenRef.current = voiceOn && micOnRef.current;
         setSubmitting(false);
-        const followUpText = `${commText} Thank you${candidateName ? `, ${candidateName}` : ''}. Your score for this answer is ${result.score} out of 10. ${followUp.question}`;
+        const followUpText = `Thank you${candidateName ? `, ${candidateName}` : ''}. One follow-up question. ${followUp.question}`;
         setVoiceNote(`Ananya: ${followUpText}`);
         if (voiceOn) say(followUpText, 'feedback'); else setAiState('listening');
         return;
       }
       if (index + 1 >= questions.length) {
         autoListenRef.current = false;
-        if (voiceOn) {
-          say('Thank you, that was my last question. You did well to complete the interview. Please take a look at your result and the topics to improve. All the best for your preparation.', 'closing');
-        }
+        // FINAL evaluation only: from ALL answers together — spoken once
+        // here and shown in the report. Nothing was evaluated per question.
+        const finalSummary = summarise(questions, nextScores);
+        const joinedAnswers = allAnswersRef.current.map((a) => a.text).join('. ');
+        const totalDuration = allAnswersRef.current.reduce(
+          (sum, a) => sum + (a.durationSec || 0), 0) || undefined;
+        const comm = communicationFeedback(joinedAnswers, totalDuration);
+        setFinalCommText(comm);
+        const weak = finalSummary.weakTopics.length
+          ? ` Topics to improve: ${[...new Set(finalSummary.weakTopics)].join(', ')}.`
+          : ' You covered every topic well.';
+        const finalText = `Thank you${candidateName ? `, ${candidateName}` : ''}, that was my last question. Here is your final evaluation from all your answers. Your total score is ${finalSummary.total} out of ${finalSummary.max}, that is ${finalSummary.percent} percent. ${comm}${weak} Please see your full report on the screen. All the best for your preparation.`;
+        setVoiceNote(`Ananya: ${finalText}`);
+        if (voiceOn) say(finalText, 'closing');
         setStage('result');
       } else {
         // RL: reward from score, choose easier/same/harder, reorder rest.
@@ -1058,7 +1075,7 @@ export const AiInterviewerPage: React.FC = () => {
           ordered = [...questions.slice(0, index + 1), ...remaining];
           setQuestions(ordered);
           setAdaptiveNote(
-            `Adaptive engine (ML + RL): your score ${result.score}/10, next question level: ${action}.`,
+            `Adaptive engine (ML + RL): next question level: ${action}. Final evaluation comes at the end.`,
           );
         }
         const next = index + 1;
@@ -1066,7 +1083,7 @@ export const AiInterviewerPage: React.FC = () => {
         setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn && micOnRef.current;
-        const ackText = `${commText} Your score for this answer is ${result.score} out of 10. ${result.score >= 7 ? `That is a clear answer, thank you${candidateName ? `, ${candidateName}` : ''}.` : result.score >= 4 ? `Thank you${candidateName ? `, ${candidateName}` : ''}, that gives me a good picture.` : `Thank you${candidateName ? `, ${candidateName}` : ''}. Let us move to the next one.`} ${ordered[next].question}`;
+        const ackText = `Thank you${candidateName ? `, ${candidateName}` : ''}. Next question. ${ordered[next].question}`;
         setVoiceNote(`Ananya: ${ackText}`);
         if (voiceOn) say(ackText, 'feedback'); else setAiState('listening');
       }
@@ -1727,17 +1744,7 @@ export const AiInterviewerPage: React.FC = () => {
               )}
               {scores.length > 0 && (
                 <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-800 ring-1 ring-slate-200 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700">
-                  <b>Last answer: {scores[scores.length - 1].score}/10.</b> {scores[scores.length - 1].feedback}
-                  {scores[scores.length - 1].matched.length > 0 && (
-                    <p className="mt-1 text-emerald-700 dark:text-emerald-400">
-                      Correct points: {scores[scores.length - 1].matched.join(', ')}
-                    </p>
-                  )}
-                  {scores[scores.length - 1].missing.length > 0 && (
-                    <p className="mt-1 text-amber-700 dark:text-amber-400">
-                      Missing points: {scores[scores.length - 1].missing.join(', ')}
-                    </p>
-                  )}
+                  Answers recorded: <b>{scores.length}</b>. Final evaluation will come at the end, from all your answers together.
                 </div>
               )}
               <textarea value={answer} onChange={(e) => setAnswer(e.target.value)} rows={5}
@@ -1754,7 +1761,7 @@ export const AiInterviewerPage: React.FC = () => {
                 </button>
                 <button onClick={submitAnswer} disabled={submitting || answer.trim().length < 3}
                   className="flex-1 rounded-full bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:opacity-50">
-                  {submitting ? 'Checking your answer…' : index + 1 >= questions.length ? 'Submit & See Result' : 'Submit Answer'}
+                  {submitting ? 'Recording your answer…' : index + 1 >= questions.length ? 'Submit & See Result' : 'Submit Answer'}
                 </button>
               </div>
               {!sttSupported && (
@@ -1791,6 +1798,11 @@ export const AiInterviewerPage: React.FC = () => {
               {incomplete && (
                 <p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-300">
                   {incomplete}
+                </p>
+              )}
+              {finalCommText && (
+                <p className="text-sm text-slate-700 dark:text-zinc-300">
+                  <b>Final communication evaluation (all answers):</b> {finalCommText}
                 </p>
               )}
               <p className="text-sm text-slate-600 dark:text-zinc-400">
