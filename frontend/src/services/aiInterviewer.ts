@@ -18,6 +18,7 @@ export interface InterviewQuestion {
   explain: string;       // simpler rephrase, no answer given
   hint: string;          // example-style hint, no answer given
   keyPoints: KeyPoint[]; // rubric
+  resumeRef?: string;    // exact resume item this question cites
 }
 export interface AnswerScore {
   score: number; // 0-10
@@ -543,7 +544,7 @@ function personalQuestions(profile: ResumeProfile): InterviewQuestion[] {
       : `at ${shortLabel(exp.company || exp.role, 34)}`;
     const years = exp.years ? ` for ${exp.years}` : '';
     out.push({
-      id: 'experience-0', topic: 'Experience', source: 'experience',
+      id: 'experience-0', topic: 'Experience', source: 'experience', resumeRef: shortLabel(exp.company || exp.role, 40),
       question: `You worked ${where}${years}. What was your main work there?`,
       explain: 'Tell your daily work, your team, and one result you are proud of.',
       hint: 'Start with your role, then one real task, then the result.',
@@ -558,7 +559,7 @@ function personalQuestions(profile: ResumeProfile): InterviewQuestion[] {
   const achievement = profile.achievements?.[0];
   if (achievement) {
     out.push({
-      id: 'achievement-0', topic: 'Achievement', source: 'achievement',
+      id: 'achievement-0', topic: 'Achievement', source: 'achievement', resumeRef: shortLabel(achievement, 52),
       question: `Tell me about this achievement: "${shortLabel(achievement)}". How did you do it?`,
       explain: 'What was the achievement, what did you personally do, and what did you learn?',
       hint: 'Name the event, your contribution, and the final result.',
@@ -576,10 +577,10 @@ function personalQuestions(profile: ResumeProfile): InterviewQuestion[] {
       edu.degree.replace(/computer science engineering/i, 'CSE').replace(/data science/i, 'DS'), 44);
     const yearPart = edu.year ? (edu.expected ? `, graduating in ${edu.year}` : ` in ${edu.year}`) : '';
     out.push({
-      id: 'education-0', topic: 'Education', source: 'education',
+      id: 'education-0', topic: 'Education', source: 'education', resumeRef: shortLabel(`${degree}${edu.institution ? ` at ${edu.institution}` : ''}`, 60),
       question: edu.expected
-        ? `You are doing ${degree}${yearPart}. Which subject helped you most, and why?`
-        : `You completed ${degree}${yearPart}. Which subject helped you most, and why?`,
+        ? `You are doing ${degree}${edu.institution ? ` at ${shortLabel(edu.institution, 40)}` : ''}${yearPart}. Which subject helped you most, and why?`
+        : `You completed ${degree}${edu.institution ? ` at ${shortLabel(edu.institution, 40)}` : ''}${yearPart}. Which subject helped you most, and why?`,
       explain: 'Name one subject from your graduation and connect it to your work or projects.',
       hint: 'Pick a subject you used in a real project.',
       keyPoints: [
@@ -593,7 +594,7 @@ function personalQuestions(profile: ResumeProfile): InterviewQuestion[] {
   const strength = profile.strengths?.[0];
   if (strength) {
     out.push({
-      id: 'strength-0', topic: 'Strength', source: 'strength',
+      id: 'strength-0', topic: 'Strength', source: 'strength', resumeRef: shortLabel(strength, 40),
       question: `Your resume shows strength in ${shortLabel(strength, 40)}. Give one real example.`,
       explain: 'Do not only name the strength. Tell one real situation where you used it.',
       hint: 'Situation, your action, then the result.',
@@ -608,12 +609,54 @@ function personalQuestions(profile: ResumeProfile): InterviewQuestion[] {
   return out;
 }
 
+export function isResumeQuestionsCommand(text: string): boolean {
+  const t = ` ${text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ')} `;
+  return /\b(ask|give|start|switch|change|move|next)\b[^.]{0,40}\b(resume|cv)\b/.test(t)
+    || /\bquestions?\b[^.]{0,30}\b(based on|from|about)\b[^.]{0,20}\b(my )?(resume|cv)\b/.test(t)
+    || /\b(resume|cv) (based )?questions?\b/.test(t)
+    || /\bna resume\b/.test(t);
+}
+
+// Specific follow-up: always names the exact resume item of the current
+// question and asks a concrete dimension of THAT item — never the generic
+// "add one more point about this". It does not name the missing rubric
+// point, so it cannot leak the scored answer.
+export function resumeFollowUp(current: InterviewQuestion, missingLabels: string[]): InterviewQuestion {
+  const ref = current.resumeRef || current.topic.replace(/^Project:\s*/, '');
+  const bySource: Record<string, string> = {
+    project: `In your project "${ref}", what was the hardest part you personally solved, and what was the result?`,
+    experience: `At ${ref}, tell me one real task you personally handled, the skills you used, and the result.`,
+    achievement: `For "${ref}", what was your personal contribution, and what did you learn from it?`,
+    education: `From ${ref}, give one subject you actually used in a project or job, with that example.`,
+    strength: `You mentioned ${ref} in your resume. Tell one difficult situation where you used it, and the result.`,
+    skill: `Your resume lists ${ref}. Where exactly did you use ${ref} in your work or project? Give that example.`,
+    role: `Give one real example from your resume for ${ref}, and the result.`,
+  };
+  return {
+    ...current,
+    id: `${current.id}-followup`,
+    topic: `${current.topic} (follow-up)`,
+    question: bySource[current.source] || bySource.role,
+    explain: `Answer only about ${ref}: your action, then the result.`,
+    hint: 'Situation, your action, then the result.',
+    keyPoints: current.keyPoints.filter((k) => missingLabels.includes(k.label)),
+  };
+}
+
 export function buildInterview(
   role: InterviewRole,
   level: InterviewLevel,
   profile: ResumeProfile,
 ): InterviewQuestion[] {
-  const roleQs = ROLE_QUESTIONS[role].map((item, i) => q('role', i, item));
+  const count = level === 'beginner' ? 6 : level === 'intermediate' ? 8 : 10;
+  const hasResume = Boolean(profile.skills.length || profile.projects.length
+    || profile.achievements?.length || profile.experience?.length
+    || profile.education?.length || profile.strengths?.length);
+  if (!hasResume) {
+    return ROLE_QUESTIONS[role].map((item, i) => q('role', i, item)).slice(0, count);
+  }
+  // Resume present: EVERY question cites an exact resume item. No generic
+  // role-bank filler. Deeper variants of the same item fill longer plans.
   const skillPriority: Record<InterviewRole, string[]> = {
     'ai-engineer': ['RAG', 'LLM', 'Generative AI', 'Machine Learning', 'Python'],
     frontend: ['React', 'JavaScript', 'TypeScript', 'CSS', 'HTML'],
@@ -623,49 +666,86 @@ export function buildInterview(
     java: ['Java', 'SQL', 'DBMS', 'Data Structures'],
     python: ['Python', 'SQL', 'Data Structures', 'Machine Learning'],
   };
-  const skillQs = [...profile.skills]
-    .sort((a, b) => {
-      const rank = (s: string) => {
-        const i = skillPriority[role].indexOf(s);
-        return i === -1 ? 99 : i;
-      };
-      return rank(a) - rank(b);
-    })
-    .filter((s) => SKILL_QUESTIONS[s])
-    .slice(0, 4)
-    .map((s, i) => q('skill', i, SKILL_QUESTIONS[s]));
-  const projectQs: InterviewQuestion[] = profile.projects.slice(0, 2).map((name, i) => ({
-    id: `project-${i}`,
-    topic: `Project: ${name}`,
-    source: 'project',
-    question: `Tell me about your project "${name}". What problem does it solve?`,
-    explain: 'In simple words: who uses this project, and what help does it give them?',
-    hint: 'Start with the user problem, then your solution.',
+  const skills = [...profile.skills].sort((a, b) => {
+    const rank = (x: string) => { const i = skillPriority[role].indexOf(x); return i === -1 ? 99 : i; };
+    return rank(a) - rank(b);
+  });
+  const anchor = profile.projects[0] || profile.experience?.[0]?.company || '';
+  const skillQ = (skill: string, i: number, variant: number): InterviewQuestion => {
+    const bank = SKILL_QUESTIONS[skill];
+    const base = bank ? q('skill', i, bank) : null;
+    return {
+      id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${variant}`,
+      topic: skill, source: 'skill', resumeRef: skill,
+      question: variant === 0
+        ? `Your resume lists ${skill}${anchor ? ` and ${anchor}` : ''}. Where exactly did you use ${skill}${anchor ? ` in ${anchor}` : ''}, and what did it do?`
+        : `Your resume lists ${skill}. Explain ${skill} in your own simple words, with one example from your resume work.`,
+      explain: `Answer about ${skill} from your own resume work, with one real example.`,
+      hint: 'Where you used it, what it did, then the result.',
+      keyPoints: base?.keyPoints || [
+        { label: 'Where used', keywords: ['used', 'project', 'work', 'built', ...significantWords(anchor)] },
+        { label: 'What it did', keywords: ['helped', 'feature', 'answer', 'data', 'user'] },
+        { label: 'Example / result', keywords: ['example', 'result', 'live', 'improved', 'learned'] },
+      ],
+    };
+  };
+  const projectQ = (name: string, i: number, variant: number): InterviewQuestion => ({
+    id: `project-${i}-${variant}`, topic: `Project: ${name}`, source: 'project', resumeRef: name,
+    question: variant === 0
+      ? `Tell me about your project "${name}". What problem does it solve, and who uses it?`
+      : variant === 1
+        ? `In your project "${name}", what was your personal role and which technologies did you use?`
+        : `In your project "${name}", what was the hardest problem, how did you solve it, and what was the result?`,
+    explain: `Answer only about ${name}: problem, your work, then the result.`,
+    hint: 'User problem, your action, then the result.',
     keyPoints: [
       { label: 'Problem / user need', keywords: ['problem', 'user', 'need', 'help', 'student', 'customer'] },
       { label: 'What you built', keywords: ['built', 'made', 'developed', 'feature', 'app', 'website', 'system'] },
-      { label: 'Tech stack used', keywords: ['react', 'python', 'java', 'firebase', 'node', 'sql', 'api', 'javascript'] },
-      { label: 'Your role / result', keywords: ['i ', 'my role', 'team', 'live', 'users', 'result', 'learned'] },
+      { label: 'Tech stack used', keywords: ['react', 'python', 'java', 'firebase', 'node', 'sql', 'api', 'javascript', 'rag', 'llm'] },
+      { label: 'Your role / result', keywords: ['i ', 'my role', 'team', 'live', 'users', 'result', 'learned', 'solved'] },
     ],
+  });
+  const personal = personalQuestions(profile);
+  const deeper: InterviewQuestion[] = personal.map((item) => ({
+    ...item, id: `${item.id}-deep`,
+    question: item.source === 'experience'
+      ? `At ${item.resumeRef}, what was the hardest problem you faced, how did you solve it, and what changed after that?`
+      : item.source === 'achievement'
+        ? `For "${item.resumeRef}", what challenge did you face and what would you do better next time?`
+        : item.source === 'education'
+          ? `From ${item.resumeRef}, which project or job used your studies most? Tell that example.`
+          : `Your resume shows ${item.resumeRef}. Tell one difficult situation where it helped your team, and the result.`,
   }));
-  const personalQs = personalQuestions(profile);
-  const count = level === 'beginner' ? 6 : level === 'intermediate' ? 8 : 10;
-  // Plan: 1 achievement + 1 experience + 1 graduation + 1 strength (when
-  // the resume shows them), plus project and skill questions, role fills.
-  const picked: InterviewQuestion[] = [...personalQs];
-  if (projectQs[0]) picked.push(projectQs[0]);
-  const skillSlots = level === 'beginner' ? 1 : 2;
-  picked.push(...skillQs.slice(0, skillSlots));
-  for (const question of roleQs) {
+  // Round-robin first variants, then deeper variants, until the plan fills.
+  const first: InterviewQuestion[] = [];
+  const exp = personal.find((x) => x.source === 'experience');
+  const ach = personal.find((x) => x.source === 'achievement');
+  const edu = personal.find((x) => x.source === 'education');
+  const str = personal.find((x) => x.source === 'strength');
+  if (exp) first.push(exp);
+  if (profile.projects[0]) first.push(projectQ(profile.projects[0], 0, 0));
+  if (ach) first.push(ach);
+  if (skills[0]) first.push(skillQ(skills[0], 0, 0));
+  if (edu) first.push(edu);
+  if (str) first.push(str);
+  if (profile.projects[1]) first.push(projectQ(profile.projects[1], 1, 0));
+  if (skills[1]) first.push(skillQ(skills[1], 1, 0));
+  const rest: InterviewQuestion[] = [
+    ...profile.projects.slice(2).map((n, i) => projectQ(n, i + 2, 0)),
+    ...skills.slice(2).map((sk, i) => skillQ(sk, i + 2, 0)),
+    ...deeper,
+    ...profile.projects.map((n, i) => projectQ(n, i, 1)),
+    ...skills.map((sk, i) => skillQ(sk, i, 1)),
+    ...profile.projects.map((n, i) => projectQ(n, i, 2)),
+  ];
+  const picked: InterviewQuestion[] = [];
+  const seen = new Set<string>();
+  for (const item of [...first, ...rest]) {
     if (picked.length >= count) break;
-    picked.push(question);
+    if (seen.has(item.id)) continue;
+    seen.add(item.id); picked.push(item);
   }
-  if (projectQs[1] && picked.length < count) picked.push(projectQs[1]);
-  for (const question of skillQs.slice(skillSlots)) {
-    if (picked.length >= count) break;
-    picked.push(question);
-  }
-  return picked.slice(0, count);
+  return picked;
 }
 
 // ── Rubric scoring: synonyms + typo tolerance + partial credit ─────────────

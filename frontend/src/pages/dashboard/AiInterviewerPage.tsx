@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import {
   AdaptiveEngine, ROLES, buildInterview, extractPdfText, extractResumeProfile,
-  courseForTopic, questionDifficulty, scoreAnswer, summarise,
+  courseForTopic, isResumeQuestionsCommand, questionDifficulty, resumeFollowUp, scoreAnswer, summarise,
   type AnswerScore, type InterviewLevel, type InterviewQuestion, type InterviewRole,
 } from '@/services/aiInterviewer';
 import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
@@ -782,8 +782,41 @@ export const AiInterviewerPage: React.FC = () => {
     setStage(scores.length ? 'result' : 'lobby');
   };
 
+  // "Ask questions based on my resume" is a command, never a scored
+  // answer: skip the current (generic/follow-up) question and move to the
+  // next resume-cited question, rebuilding from the resume if needed.
+  const switchToResumeQuestion = () => {
+    if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
+    setAnswer(''); answerRef.current = '';
+    setHeardText(''); setShowExplain(false);
+    let qs = questions;
+    let next = qs.findIndex((item, i) => i > index && item.source !== 'role'
+      && !item.id.endsWith('-followup'));
+    if (next === -1) {
+      const rebuilt = buildInterview(role, level, profile)
+        .filter((item) => !questions.slice(0, index + 1).some((done) => done.id === item.id));
+      if (rebuilt.length) {
+        qs = [...questions.slice(0, index + 1), ...rebuilt];
+        setQuestions(qs);
+        next = index + 1;
+      }
+    }
+    autoListenRef.current = voiceOn;
+    if (next === -1 || !qs[next]) {
+      const text = 'I have covered the questions from your resume. Let us continue with this one.';
+      setVoiceNote(`Ananya: ${text} ${current?.question || ''}`);
+      if (voiceOn) say(`${text} ${current?.question || ''}`, 'feedback');
+      return;
+    }
+    setIndex(next);
+    const text = `Sure${candidateName ? `, ${candidateName}` : ''}. I will ask from your resume only. ${qs[next].question}`;
+    setVoiceNote(`Ananya: ${text}`);
+    if (voiceOn) say(text, 'feedback');
+  };
+
   const submitAnswer = () => {
     if (!current || submitting) return;
+    if (isResumeQuestionsCommand(answer.trim())) { switchToResumeQuestion(); return; }
     // Typed normal conversation ("bagunnava", "my village...") is chat with
     // Ananya, never a scored answer.
     const typed = answer.trim();
@@ -827,15 +860,7 @@ export const AiInterviewerPage: React.FC = () => {
       setScores(nextScores);
       if (canFollowUp) {
         followUpsDoneRef.current.add(current.id);
-        const followUp: InterviewQuestion = {
-          ...current,
-          id: `${current.id}-followup`,
-          topic: `${current.topic} (follow-up)`,
-          question: 'Good. Can you add one more point about this, with a simple example?',
-          explain: 'Add one more point in simple words, with one real example.',
-          hint: 'Give one simple example.',
-          keyPoints: current.keyPoints.filter((k) => result.missing.includes(k.label)),
-        };
+        const followUp = resumeFollowUp(current, result.missing);
         const nextQuestions = [
           ...questions.slice(0, index + 1), followUp, ...questions.slice(index + 1),
         ];
@@ -845,7 +870,7 @@ export const AiInterviewerPage: React.FC = () => {
         setShowExplain(false);
         autoListenRef.current = voiceOn;
         setSubmitting(false);
-        const followUpText = `${commText} Thank you${candidateName ? `, ${candidateName}` : ''}. Your score for this answer is ${result.score} out of 10. That is helpful. Can you add one more point about this, with a simple example?`;
+        const followUpText = `${commText} Thank you${candidateName ? `, ${candidateName}` : ''}. Your score for this answer is ${result.score} out of 10. ${followUp.question}`;
         setVoiceNote(`Ananya: ${followUpText}`);
         if (voiceOn) say(followUpText, 'feedback');
         return;
@@ -891,6 +916,8 @@ export const AiInterviewerPage: React.FC = () => {
   };
 
   submitAnswerRef.current = submitAnswer;
+  const switchToResumeQuestionRef = useRef(switchToResumeQuestion);
+  switchToResumeQuestionRef.current = switchToResumeQuestion;
   // Silence detection: after a real spoken answer, if the candidate stops
   // talking for 5 seconds Ananya acknowledges out loud and asks the next
   // question herself — she must never sit calm/silent waiting for a tap.
@@ -1034,6 +1061,14 @@ export const AiInterviewerPage: React.FC = () => {
           const alt = (result[a]?.transcript || '').trim();
           if (alt) alternatives.push(alt);
         }
+        if (alternatives.some((t) => isResumeQuestionsCommand(t)) && !answerRef.current.trim()) {
+          try { rec.stop(); } catch { /* noop */ }
+          listeningRef.current = false;
+          setListening(false);
+          setHeardText('');
+          switchToResumeQuestionRef.current();
+          return;
+        }
         const chatText = alternatives.find((t) => detectConversationIntent(t)
           || dailyChatReply(t, {}, 0) || isGeneralChat(t) || looksLikeChat(t)) || transcript;
         const intent = detectConversationIntent(chatText);
@@ -1141,7 +1176,7 @@ export const AiInterviewerPage: React.FC = () => {
       setListening(true);
       setMicOn(true);
       setAiState('listening');
-      setVoiceNote('Listening… speak now. Say “hello Ananya”, “repeat”, “explain”, or just answer. Tap Stop when done, then Submit Answer.');
+      setVoiceNote('Listening… speak now. Say “hello Ananya”, “ask from my resume”, “repeat”, or just answer. Tap Stop when done, then Submit Answer.');
     } catch {
       // InvalidStateError if a previous session is still closing: retry once.
       window.setTimeout(() => {
