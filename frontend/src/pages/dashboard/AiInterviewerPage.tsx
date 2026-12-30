@@ -12,7 +12,7 @@ import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 import { requestMediaWithFallback } from '@/services/mediaPermissions';
 import {
   appendTranscript, conversationReply, dailyChatReply, detectConversationIntent,
-  extractTrailingAnanyaChat,
+  communicationFeedback, extractTrailingAnanyaChat,
   extractResumeName, extractStatedName, recognitionErrorMessage, resolveCandidateName,
   spokenFirstName,
 } from '@/services/ananyaConversation';
@@ -331,6 +331,7 @@ export const AiInterviewerPage: React.FC = () => {
   const lastReplyRef = useRef<{ category: string; variant: number }>({ category: '', variant: 0 });
   const trailingChatTimerRef = useRef<number | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
+  const answerStartRef = useRef<number | null>(null);
   const submitAnswerRef = useRef<() => void>(() => undefined);
   const lastChatHandledRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const handleConversationRef = useRef<(intent: any, transcript: string) => Promise<void>>(
@@ -811,6 +812,9 @@ export const AiInterviewerPage: React.FC = () => {
     setHeardText('');
     setAiState('thinking');
     const submittedAnswer = answerRef.current || answer;
+    const answerDurationSec = answerStartRef.current ? (Date.now() - answerStartRef.current) / 1000 : undefined;
+    answerStartRef.current = null;
+    const commText = communicationFeedback(submittedAnswer, answerDurationSec);
     const result = scoreAnswer(current, submittedAnswer);
     // Realistic follow-up: one gentle follow-up when a key point is missing.
     const missingPoint = result.missing[0];
@@ -841,7 +845,7 @@ export const AiInterviewerPage: React.FC = () => {
         setShowExplain(false);
         autoListenRef.current = voiceOn;
         setSubmitting(false);
-        const followUpText = `Thank you${candidateName ? `, ${candidateName}` : ''}, that is helpful. Can you add one more point about this, with a simple example?`;
+        const followUpText = `${commText} Thank you${candidateName ? `, ${candidateName}` : ''}. Your score for this answer is ${result.score} out of 10. That is helpful. Can you add one more point about this, with a simple example?`;
         setVoiceNote(`Ananya: ${followUpText}`);
         if (voiceOn) say(followUpText, 'feedback');
         return;
@@ -878,7 +882,7 @@ export const AiInterviewerPage: React.FC = () => {
         setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn;
-        const ackText = `${result.score >= 7 ? `That is a clear answer, thank you${candidateName ? `, ${candidateName}` : ''}.` : result.score >= 4 ? `Thank you${candidateName ? `, ${candidateName}` : ''}, that gives me a good picture.` : `Thank you${candidateName ? `, ${candidateName}` : ''}. Let us move to the next one.`} ${ordered[next].question}`;
+        const ackText = `${commText} Your score for this answer is ${result.score} out of 10. ${result.score >= 7 ? `That is a clear answer, thank you${candidateName ? `, ${candidateName}` : ''}.` : result.score >= 4 ? `Thank you${candidateName ? `, ${candidateName}` : ''}, that gives me a good picture.` : `Thank you${candidateName ? `, ${candidateName}` : ''}. Let us move to the next one.`} ${ordered[next].question}`;
         setVoiceNote(`Ananya: ${ackText}`);
         if (voiceOn) say(ackText, 'feedback');
       }
@@ -1072,6 +1076,7 @@ export const AiInterviewerPage: React.FC = () => {
           void handleConversation(intent, chatText);
           return;
         }
+        if (!answerStartRef.current) answerStartRef.current = Date.now();
         const next = appendTranscript(answerRef.current, transcript);
         answerRef.current = next;
         setAnswer(next);

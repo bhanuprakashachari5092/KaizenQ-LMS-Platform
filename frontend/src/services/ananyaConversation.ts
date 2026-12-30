@@ -407,3 +407,39 @@ export function dailyChatReply(raw: string, ctx: ConversationContext & { candida
     return say(['I am right here with you in KaizenQ, listening carefully like a real interviewer.']);
   return null;
 }
+
+/**
+ * Deterministic communication evaluation from the answer transcript.
+ * Honest limits: clarity/confidence/structure/filler are text signals;
+ * pace is reported only when speaking duration was actually measured.
+ * Same transcript + duration always gives the same scores.
+ */
+export function evaluateCommunication(transcript: string, durationSec?: number) {
+  const text = (transcript || '').trim();
+  const words = text.split(/\s+/).filter(Boolean);
+  const sentences = text.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean);
+  const lower = ` ${text.toLowerCase()} `;
+  const fillerWords = ['um', 'uh', 'er', 'like', 'actually', 'basically', 'you know', 'i mean', 'sort of', 'kind of'];
+  let fillerCount = 0;
+  for (const f of fillerWords) fillerCount += lower.split(` ${f} `).length - 1;
+  const hedges = ['maybe', 'probably', 'i think', 'not sure', 'something like'];
+  let hedgeCount = 0;
+  for (const h of hedges) hedgeCount += lower.split(` ${h} `).length - 1;
+  const connectors = ['first', 'then', 'because', 'so', 'for example', 'finally', 'also', 'but'];
+  let connectorCount = 0;
+  for (const c of connectors) connectorCount += lower.split(` ${c} `).length - 1;
+  const avgSentence = sentences.length ? words.length / sentences.length : words.length;
+  const fillerRatio = words.length ? fillerCount / words.length : 0;
+  const clamp = (n: number) => Math.max(1, Math.min(10, Math.round(n)));
+  const clarity = clamp(9 - Math.max(0, avgSentence - 18) * 0.15 - fillerRatio * 30);
+  const confidence = clamp(9 - fillerRatio * 25 - hedgeCount * 1.2);
+  const structure = clamp(4 + Math.min(3, sentences.length - 1) + Math.min(3, connectorCount));
+  const paceWpm = durationSec && durationSec >= 10 && words.length >= 15
+    ? Math.round(words.length / (durationSec / 60)) : null;
+  return { clarity, confidence, structure, fillerCount, paceWpm, wordCount: words.length };
+}
+export function communicationFeedback(transcript: string, durationSec?: number): string {
+  const c = evaluateCommunication(transcript, durationSec);
+  const pace = c.paceWpm ? ` Pace about ${c.paceWpm} words per minute.` : '';
+  return `Communication: clarity ${c.clarity} out of 10, confidence ${c.confidence} out of 10, structure ${c.structure} out of 10, filler words ${c.fillerCount}.${pace}`;
+}

@@ -50,3 +50,21 @@ test('silence after answer auto-acknowledges and asks next question', () => {
   // Follow-up branch must not leave submitting stuck true.
   assert.match(page, /autoListenRef\.current = voiceOn;\n        setSubmitting\(false\);/);
 });
+
+test('spoken deterministic score feedback, no hint leak', () => {
+  const page = read('../src/pages/dashboard/AiInterviewerPage.tsx');
+  assert.match(page, /Your score for this answer is \$\{result\.score\} out of 10/);
+  assert.doesNotMatch(page, /missingPoint\.toLowerCase\(\)/);
+});
+
+test('communication evaluation deterministic and honest pace', async () => {
+  const { evaluateCommunication, communicationFeedback } = await import('../src/services/ananyaConversation.ts');
+  const good = 'First I built the LMS. Then I added the tutor because students needed help. For example, it answers with sources.';
+  const a = evaluateCommunication(good, 30); const b = evaluateCommunication(good, 30);
+  assert.deepEqual(a, b);
+  assert.ok(a.structure >= 7); assert.equal(a.fillerCount, 0); assert.ok(a.paceWpm > 0);
+  const filler = evaluateCommunication('um like actually I mean um uh basically like you know stuff', undefined);
+  assert.ok(filler.fillerCount >= 5); assert.equal(filler.paceWpm, null);
+  assert.match(communicationFeedback(good, 30), /clarity \d+ out of 10, confidence \d+ out of 10, structure \d+ out of 10, filler words 0\. Pace about \d+ words per minute\./);
+  assert.doesNotMatch(communicationFeedback(good), /Pace about/);
+});
