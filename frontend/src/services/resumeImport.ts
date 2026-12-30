@@ -6,6 +6,7 @@
 // Nothing is uploaded to a server; parsing happens in the browser.
 import { extractPdfText, extractResumeProfile } from './aiInterviewer.ts';
 import { detectSkills } from './resumeAts.ts';
+import { parseCertificationLine, dedupeCertifications, type CertificationItem } from './certifications.ts';
 
 export interface ImportedResume {
   fullName: string;
@@ -21,7 +22,7 @@ export interface ImportedResume {
   experience: { role: string; company: string; duration: string; desc: string }[];
   education: { degree: string; school: string; duration: string }[];
   projects: { name: string; tech: string; link: string; desc: string }[];
-  certifications: string[];
+  certifications: CertificationItem[];
 }
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
@@ -49,7 +50,7 @@ function sectionBlock(lines: string[], heading: RegExp): string[] {
   for (const line of lines) {
     const isHeading =
       line.length < 48 &&
-      /^(professional summary|summary|technical skills|skills|experience|work experience|professional experience|education|certifications?|achievements?|key achievements|teaching.*|target roles.*|languages?|strengths|core competencies|objective|profile|(top \d+ )?(key |selected |personal )?projects?)$/i.test(
+      /^(professional summary|summary|technical skills|skills|experience|work experience|professional experience|education|certifications?(?:\s*&\s*accreditations?)?|accreditations?|licen[cs]es?(?:\s*&\s*certifications?)?|credentials?|achievements?|key achievements|teaching.*|target roles.*|languages?|strengths|core competencies|objective|profile|(top \d+ )?(key |selected |personal )?projects?)$/i.test(
         line.replace(/:$/, '').trim(),
       );
     if (isHeading) {
@@ -152,11 +153,23 @@ export function parseResumeTextToBuilder(text: string): ImportedResume {
     };
   });
 
-  const certLines = sectionBlock(lines, /^certifications?$/i);
-  const certifications = certLines
-    .map((l) => clean(l.replace(/^[-•*·]\s*/, '')))
-    .filter((l) => l.length >= 6 && l.length <= 160)
-    .slice(0, 6);
+  const certLines = sectionBlock(
+    lines,
+    /^(certifications?(\s*&\s*accreditations?)?|accreditations?|licen[cs]es?(\s*&\s*certifications?)?|credentials?)$/i,
+  );
+  // Also catch cert lines under combined headings, e.g.
+  // "TEACHING, LEADERSHIP & CERTIFICATIONS" -> only lines that actually
+  // mention a certificate/credential, so teaching lines are not invented
+  // into certifications.
+  const combinedLines = sectionBlock(lines, /^teaching.*certifications?.*$/i)
+    .filter((l) => /certificat|credential|accredit/i.test(l));
+  const certifications = dedupeCertifications(
+    [...certLines, ...combinedLines]
+      .map((l) => clean(l.replace(/^[-•*·]\s*/, '')))
+      .filter((l) => l.length >= 6 && l.length <= 220)
+      .map(parseCertificationLine)
+      .filter((c): c is CertificationItem => Boolean(c)),
+  ).slice(0, 8);
 
   return {
     fullName, jobTitle, email, phone, location, website, github, linkedin,
@@ -170,6 +183,7 @@ export function importedCounts(r: ImportedResume): string {
   if (r.projects.length) parts.push(`${r.projects.length} projects`);
   if (r.experience.length) parts.push(`${r.experience.length} experience`);
   if (r.education.length) parts.push('education');
+  if (r.certifications.length) parts.push(`${r.certifications.length} certification(s)`);
   if (r.email || r.phone) parts.push('contact details');
   return parts.join(', ');
 }

@@ -1,6 +1,7 @@
 // Deterministic, evidence-based ATS checker + job-role fit.
 // No randomness, no invented score: same resume in -> same score out.
 // Every point is tied to a visible check the student can verify and fix.
+import { formatCertification, normalizeCertifications, type CertificationItem } from './certifications.ts';
 
 export interface AtsResumeInput {
   fullName?: string; email?: string; phone?: string; location?: string;
@@ -8,7 +9,7 @@ export interface AtsResumeInput {
   experience?: { role?: string; company?: string; duration?: string; desc?: string }[];
   education?: { degree?: string; school?: string; duration?: string }[];
   projects?: { name?: string; tech?: string; link?: string; desc?: string }[];
-  certifications?: string[]; github?: string; linkedin?: string; website?: string;
+  certifications?: (string | CertificationItem)[]; github?: string; linkedin?: string; website?: string;
 }
 export interface AtsCheck { id: string; label: string; points: number; max: number; evidence: string; fix?: string }
 export interface RoleFit { role: string; fitPercent: number; matched: string[]; missing: string[]; evidence: string; mlSimilarity: number; classifierScore: number }
@@ -64,7 +65,7 @@ export function resumeText(r: AtsResumeInput): string {
     ...(r.experience || []).flatMap(e => [e.role, e.company, e.desc]),
     ...(r.projects || []).flatMap(p => [p.name, p.tech, p.desc]),
     ...(r.education || []).flatMap(e => [e.degree, e.school]),
-    ...(r.certifications || [])].filter(Boolean).join(' '));
+    ...normalizeCertifications(r.certifications || []).map(formatCertification)].filter(Boolean).join(' '));
 }
 export function detectSkills(text: string): string[] {
   const t = norm(text);
@@ -193,9 +194,19 @@ export function analyzeResume(r: AtsResumeInput, jobDescription = ''): AtsReport
     proj.some(p => p.link) ? 'At least one project link present' : 'No project link', 'Add live/GitHub link for a project');
   // Education & links — 12
   const edu = (r.education || []).filter(e => e.degree || e.school);
-  add('education', 'Education entry', edu.length ? 7 : 0, 7, edu.length ? `${edu[0].degree || ''} ${edu[0].school || ''}`.trim() : 'No education entered', 'Add degree, college and years');
+  add('education', 'Education entry', edu.length ? 5 : 0, 5, edu.length ? `${edu[0].degree || ''} ${edu[0].school || ''}`.trim() : 'No education entered', 'Add degree, college and years');
   const links = [r.github, r.linkedin, r.website].filter(l => /^https?:\/\//.test(l || '')).length;
-  add('links', 'GitHub / LinkedIn links', Math.min(5, links * 3), 5, `${links} profile link(s)`, 'Add GitHub and LinkedIn URLs');
+  add('links', 'GitHub / LinkedIn links', Math.min(4, links * 2), 4, `${links} profile link(s)`, 'Add GitHub and LinkedIn URLs');
+  // Certifications & Accreditation — 3 (name + issuer/date + credential proof)
+  const certs = normalizeCertifications(r.certifications || []);
+  const certPoints = certs.length
+    ? 1 + (certs.some(c => c.issuer || c.date) ? 1 : 0) + (certs.some(c => c.credentialId || c.link) ? 1 : 0)
+    : 0;
+  add('certifications', 'Certifications & Accreditation', certPoints, 3,
+    certs.length
+      ? `${certs.length} certification(s): ${certs.map(formatCertification).join('; ')}`
+      : 'No certifications added',
+    'Add certification name, issuer and date; credential ID/link is optional proof');
   // Keyword match vs job description — 8 (only when JD pasted; otherwise skills depth)
   const jdSkills = jobDescription.trim() ? detectSkills(jobDescription) : [];
   const matchedKeywords = jdSkills.filter(s => skills.includes(s));

@@ -93,3 +93,59 @@ test('empty/garbage text invents nothing', () => {
   assert.equal(r.projects.length, 0);
   assert.equal(r.email, '');
 });
+
+const { parseCertificationLine, normalizeCertifications, formatCertification } =
+  await import('../src/services/certifications.ts');
+const templates = readFileSync(
+  new URL('../src/components/courses/resume-templates/ResumeTemplates.tsx', import.meta.url),
+  'utf8',
+);
+
+test('certifications: user add/edit/remove UI with name issuer date credential id/link', () => {
+  assert.match(rb, /Certifications &amp; Accreditation/);
+  assert.match(rb, /Add Certification/);
+  assert.match(rb, /handleAddCertification/);
+  assert.match(rb, /handleUpdateCertification/);
+  assert.match(rb, /handleRemoveCertification/);
+  assert.match(rb, /Credential ID \(optional\)/);
+  assert.match(rb, /Credential link \(optional\)/);
+  assert.match(rb, /Issuer \(e\.g\. Coursera \/ Google\)/);
+  assert.match(templates, /Certifications & Accreditation/);
+  assert.match(templates, /formatCertification\(cert\)/);
+});
+
+test('certifications: upload parse structured fields, no invention', () => {
+  const text = REAL + `
+CERTIFICATIONS & ACCREDITATION
+- Google Data Analytics — Coursera (Dec 2026) Credential ID: ABC-123 https://www.credly.com/badges/abc
+- Build with Codex Certificate | GeeksforGeeks | 2026
+`;
+  const r = parseResumeTextToBuilder(text);
+  assert.equal(r.certifications.length, 2);
+  assert.equal(r.certifications[0].name, 'Google Data Analytics');
+  assert.equal(r.certifications[0].issuer, 'Coursera');
+  assert.equal(r.certifications[0].date, 'Dec 2026');
+  assert.equal(r.certifications[0].credentialId, 'ABC-123');
+  assert.match(r.certifications[0].link, /credly/);
+  assert.equal(r.certifications[1].issuer, 'GeeksforGeeks');
+  assert.match(importedCounts(r), /certification/);
+});
+
+test('certifications: legacy strings migrate, ATS evidence within 100', () => {
+  const legacy = normalizeCertifications(['KaizenQ LMS: Python Basics (ID: KQ-2026-0003)', 'AWS Cloud Practitioner']);
+  assert.equal(legacy[0].issuer, 'KaizenQ LMS');
+  assert.equal(legacy[0].credentialId, 'KQ-2026-0003');
+  assert.equal(legacy[0].verified, true);
+  assert.equal(legacy[1].name, 'AWS Cloud Practitioner');
+  assert.match(formatCertification(legacy[0]), /Credential ID: KQ-2026-0003/);
+
+  const r = parseResumeTextToBuilder(REAL);
+  const withCert = analyzeResume({ ...r, certifications: legacy });
+  const check = withCert.checks.find((c) => c.id === 'certifications');
+  assert.equal(check.points, 3);
+  assert.match(check.evidence, /Python Basics/);
+  assert.ok(withCert.score <= 100);
+  assert.equal(withCert.checks.reduce((a, c) => a + c.max, 0), 100);
+  const parsed = parseCertificationLine('Only A Name');
+  assert.deepEqual(parsed, { name: 'Only A Name' });
+});

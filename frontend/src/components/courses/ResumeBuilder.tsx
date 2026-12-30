@@ -17,7 +17,8 @@ import {
   Camera,
   Upload,
   Image,
-  X
+  X,
+  Award
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { API_BASE_URL } from '@/config/api';
@@ -25,6 +26,7 @@ import { CertificateService } from '@/services/achievementService';
 import { toast } from 'sonner';
 import { CheckoutModal } from './CheckoutModal';
 import { ResumeAtsPanel } from './ResumeAtsPanel';
+import { normalizeCertifications, dedupeCertifications, normalizeCertificationLink, type CertificationItem } from '@/services/certifications';
 import { 
   RESUME_TEMPLATES_CONFIG, 
   ResumeTemplateRenderer 
@@ -87,12 +89,13 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
 
   const [projects, setProjects] = useState<ProjectItem[]>([]);
 
-  const [certifications, setCertifications] = useState<string[]>([]);
+  const [certifications, setCertifications] = useState<CertificationItem[]>([]);
   const [template, setTemplate] = useState<TemplateId>('overleaf_classic');
 
   const [newRole, setNewRole] = useState({ role: '', company: '', duration: '', desc: '' });
   const [newEd, setNewEd] = useState({ degree: '', school: '', duration: '' });
   const [newProj, setNewProj] = useState({ name: '', tech: '', link: '', desc: '' });
+  const [newCert, setNewCert] = useState({ name: '', issuer: '', date: '', credentialId: '', link: '' });
   const [isSaving, setIsSaving] = useState(false);
   const [isImportingResume, setIsImportingResume] = useState(false);
   const [importedResumeName, setImportedResumeName] = useState('');
@@ -184,7 +187,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
 
     const scopedCert = localStorage.getItem(getStorageKey('certifications'));
     if (scopedCert) {
-      try { setCertifications(JSON.parse(scopedCert)); } catch {}
+      try { setCertifications(normalizeCertifications(JSON.parse(scopedCert))); } catch {}
     }
 
     const scopedTpl = localStorage.getItem(getStorageKey('template')) as TemplateId;
@@ -219,7 +222,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           if (Array.isArray(d.experience) && d.experience.length > 0) setExperience(d.experience);
           if (Array.isArray(d.education) && d.education.length > 0) setEducation(d.education);
           if (Array.isArray(d.projects) && d.projects.length > 0) setProjects(d.projects);
-          if (Array.isArray(d.certifications) && d.certifications.length > 0) setCertifications(d.certifications);
+          if (Array.isArray(d.certifications) && d.certifications.length > 0) setCertifications(normalizeCertifications(d.certifications));
           if (d.template && RESUME_TEMPLATES_CONFIG.some(t => t.id === d.template)) {
             setTemplate(d.template as TemplateId);
           }
@@ -337,7 +340,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
       if (r.experience.length) { setExperience(r.experience); localStorage.setItem(getStorageKey('experience'), JSON.stringify(r.experience)); }
       if (r.education.length) { setEducation(r.education); localStorage.setItem(getStorageKey('education'), JSON.stringify(r.education)); }
       if (r.projects.length) { setProjects(r.projects); localStorage.setItem(getStorageKey('projects'), JSON.stringify(r.projects)); }
-      if (r.certifications.length) { setCertifications(r.certifications); localStorage.setItem(getStorageKey('certifications'), JSON.stringify(r.certifications)); }
+      if (r.certifications.length) { const mergedCerts = dedupeCertifications([...certifications, ...r.certifications]); setCertifications(mergedCerts); localStorage.setItem(getStorageKey('certifications'), JSON.stringify(mergedCerts)); }
       setImportedResumeName(file.name);
       setImportedResumeSummary(importedCounts(r));
       toast.success(`Resume added: ${importedCounts(r)}. ATS score and job roles updated below.`);
@@ -354,10 +357,16 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
     let imported = 0;
     
     if (realCerts.length > 0) {
-      const importedCerts = realCerts.map(c => `KaizenQ LMS: ${c.courseTitle} (ID: ${c.verificationId})`);
-      setCertifications(importedCerts);
+      const importedCerts: CertificationItem[] = realCerts.map(c => ({
+        name: c.courseTitle,
+        issuer: 'KaizenQ LMS',
+        credentialId: c.verificationId,
+        verified: true,
+      }));
+      const mergedCerts = dedupeCertifications([...certifications, ...importedCerts]);
+      setCertifications(mergedCerts);
       imported += importedCerts.length;
-      localStorage.setItem(getStorageKey('certifications'), JSON.stringify(importedCerts));
+      localStorage.setItem(getStorageKey('certifications'), JSON.stringify(mergedCerts));
     }
 
     // Pull skills from portfolio if available
@@ -436,6 +445,39 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
     const updated = projects.filter((_, i) => i !== index);
     setProjects(updated);
     localStorage.setItem(getStorageKey('projects'), JSON.stringify(updated));
+  };
+
+  const persistCertifications = (updated: CertificationItem[]) => {
+    setCertifications(updated);
+    localStorage.setItem(getStorageKey('certifications'), JSON.stringify(updated));
+  };
+
+  const handleAddCertification = () => {
+    if (!newCert.name.trim()) {
+      toast.error('Add the certification name first. Issuer, date, credential ID and link are optional.');
+      return;
+    }
+    const item: CertificationItem = {
+      name: newCert.name.trim(),
+      ...(newCert.issuer.trim() ? { issuer: newCert.issuer.trim() } : {}),
+      ...(newCert.date.trim() ? { date: newCert.date.trim() } : {}),
+      ...(newCert.credentialId.trim() ? { credentialId: newCert.credentialId.trim() } : {}),
+      ...(newCert.link.trim() ? { link: normalizeCertificationLink(newCert.link) } : {}),
+    };
+    persistCertifications(dedupeCertifications([...certifications, item]));
+    setNewCert({ name: '', issuer: '', date: '', credentialId: '', link: '' });
+    toast.success('Certification added. It now shows in preview, PDF export and ATS evidence.');
+  };
+
+  const handleUpdateCertification = (index: number, field: keyof CertificationItem, value: string) => {
+    const updated = certifications.map((c, i) =>
+      i === index ? { ...c, [field]: field === 'link' ? normalizeCertificationLink(value) : value } : c,
+    );
+    persistCertifications(updated);
+  };
+
+  const handleRemoveCertification = (index: number) => {
+    persistCertifications(certifications.filter((_, i) => i !== index));
   };
 
   const handleSelectTemplate = (id: TemplateId) => {
@@ -1080,6 +1122,79 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Education Entry</span>
+              </button>
+            </div>
+          </div>
+          {/* Certifications & Accreditation — user add / edit / remove */}
+          <div className="p-6 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs space-y-4">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <Award className="w-4 h-4 text-amber-500" />
+              <span>Certifications &amp; Accreditation</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Add your own certificates here. Name is required; issuer, date, credential ID and link are optional.
+              They show in the live preview, Print / PDF export and ATS evidence.
+            </p>
+
+            {certifications.length > 0 && (
+              <div className="space-y-3">
+                {certifications.map((cert, i) => (
+                  <div key={i} className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {cert.name}
+                        {cert.verified && (
+                          <span className="ml-2 text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">KaizenQ Verified</span>
+                        )}
+                      </div>
+                      <button type="button" aria-label={`Remove ${cert.name}`} onClick={() => handleRemoveCertification(i)} className="text-rose-500 hover:text-rose-700 p-1 cursor-pointer">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input type="text" aria-label="Certification name" placeholder="Certification name *" value={cert.name}
+                        onChange={(e) => handleUpdateCertification(i, 'name', e.target.value)}
+                        className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white" />
+                      <input type="text" aria-label="Issuer" placeholder="Issuer (e.g. Google, Microsoft)" value={cert.issuer || ''}
+                        onChange={(e) => handleUpdateCertification(i, 'issuer', e.target.value)}
+                        className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white" />
+                      <input type="text" aria-label="Date" placeholder="Date (e.g. Dec 2026)" value={cert.date || ''}
+                        onChange={(e) => handleUpdateCertification(i, 'date', e.target.value)}
+                        className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white" />
+                      <input type="text" aria-label="Credential ID" placeholder="Credential ID (optional)" value={cert.credentialId || ''}
+                        onChange={(e) => handleUpdateCertification(i, 'credentialId', e.target.value)}
+                        className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white" />
+                      <input type="text" aria-label="Credential link" placeholder="Credential link (optional)" value={cert.link || ''}
+                        onChange={(e) => handleUpdateCertification(i, 'link', e.target.value)}
+                        className="sm:col-span-2 p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">
+              <input type="text" aria-label="New certification name" placeholder="Certification name * (e.g. Google Data Analytics)"
+                value={newCert.name} onChange={(e) => setNewCert({ ...newCert, name: e.target.value })}
+                className="w-full p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" aria-label="New certification issuer" placeholder="Issuer (e.g. Coursera / Google)"
+                  value={newCert.issuer} onChange={(e) => setNewCert({ ...newCert, issuer: e.target.value })}
+                  className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400" />
+                <input type="text" aria-label="New certification date" placeholder="Date (e.g. Dec 2026)"
+                  value={newCert.date} onChange={(e) => setNewCert({ ...newCert, date: e.target.value })}
+                  className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400" />
+                <input type="text" aria-label="New credential ID" placeholder="Credential ID (optional)"
+                  value={newCert.credentialId} onChange={(e) => setNewCert({ ...newCert, credentialId: e.target.value })}
+                  className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400" />
+                <input type="text" aria-label="New credential link" placeholder="Credential link (optional)"
+                  value={newCert.link} onChange={(e) => setNewCert({ ...newCert, link: e.target.value })}
+                  className="p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400" />
+              </div>
+              <button type="button" onClick={handleAddCertification}
+                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                <Plus className="w-4 h-4" />
+                <span>Add Certification</span>
               </button>
             </div>
           </div>
