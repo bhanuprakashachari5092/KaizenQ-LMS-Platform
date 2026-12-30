@@ -24,6 +24,7 @@ export interface AdminIsoNavItem {
 
 const DEFAULT_ADMIN_ITEMS: AdminIsoNavItem[] = [
   { name: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
+  { name: 'CRM / ERP', href: '/admin/crm', icon: Users },
   { name: 'Courses', href: '/admin/courses', icon: BookOpen },
   { name: 'Content', href: '/admin/course-content', icon: FileText },
   { name: 'Internships', href: '/admin/careers', icon: Briefcase },

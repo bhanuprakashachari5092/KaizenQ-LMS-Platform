@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, onSnapshot, orderBy, query, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
 import { API_BASE_URL, API_CONFIGURED, AI_API_BASE_URL, AI_API_CONFIGURED, ensureJsonResponse } from '@/config/api';
 import { db, firebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 
@@ -297,7 +297,7 @@ export class PaymentService {
     if (!isFirebaseConfigured || !db) {
       throw new Error('Firebase is not configured, so payment history cannot be loaded.');
     }
-    const snap = await getDocs(query(collection(db, 'payments'), orderBy('paidAt', 'desc')));
+    const snap = await getDocs(collection(db, 'payments'));
     return snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
       .filter((t) => PaymentService.isVerifiedCompleted(t))
@@ -315,7 +315,7 @@ export class PaymentService {
       return () => {};
     }
     return onSnapshot(
-      query(collection(db, 'payments'), orderBy('paidAt', 'desc')),
+      collection(db, 'payments'),
       (snap) => {
         callback(
           snap.docs

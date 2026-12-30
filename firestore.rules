@@ -501,6 +501,24 @@ service cloud.firestore {
       allow write: if isAdminOrInstructor();
     }
 
+    // Advanced CRM/ERP: leads pipeline, tasks/follow-ups, audit trail.
+    // Admins write; instructors may read pipeline/tasks; audit is
+    // admin-read and append-only for the acting admin/instructor.
+    match /crm_leads/{leadId} {
+      allow read: if isAdminOrInstructor();
+      allow create, update, delete: if isAdmin();
+    }
+    match /crm_tasks/{taskId} {
+      allow read: if isAdminOrInstructor();
+      allow create, update, delete: if isAdmin();
+    }
+    match /crm_audit/{auditId} {
+      allow read: if isAdmin();
+      allow create: if isAdminOrInstructor()
+        && request.resource.data.keys().hasOnly(['action', 'entity', 'entityId', 'summary', 'actor', 'createdAt']);
+      allow update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

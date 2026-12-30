@@ -3,7 +3,6 @@ import { Plus, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCourses, type CourseItem } from '@/contexts/CourseContext';
-import { courseStorageService } from '@/services/courseStorageService';
 import { textCourseService, type TextCourseRecord } from '@/services/textCourseService';
 import { courseService } from '@/services/courseService';
 import CourseTable from '@/components/admin/courses/CourseTable';
@@ -292,12 +291,21 @@ export const Courses: React.FC = () => {
         await textCourseService.deleteCourse(courseToDelete.id);
         await loadAllCourses();
       } else if (courseToDelete.catalogCourse) {
-        if (courseToDelete.catalogCourse.thumbnail) {
-          await courseStorageService.deleteCourseThumbnail(
-            courseToDelete.catalogCourse.thumbnail
-          );
-        }
-        await deleteCourse(courseToDelete.catalogCourse.id);
+        const backup = courseToDelete.catalogCourse;
+        await deleteCourse(backup.id);
+        toast.success(`Deleted "${courseToDelete.title}".`, {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              void courseService
+                .restoreCourse(backup as any)
+                .then(() => { toast.success(`Restored "${backup.title}".`); void loadAllCourses(); })
+                .catch((e: any) => toast.error(e?.message || 'Could not restore the course.'));
+            },
+          },
+        });
+        setCourseToDelete(null);
+        return;
       }
       toast.success(`Deleted "${courseToDelete.title}".`);
       setCourseToDelete(null);

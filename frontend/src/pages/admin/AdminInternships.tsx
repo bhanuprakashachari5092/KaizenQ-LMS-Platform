@@ -144,7 +144,7 @@ export const AdminInternships: React.FC = () => {
     try {
       const [analyticsData, programsData, appsData] = await Promise.all([
         internshipService.adminGetAnalytics().catch(() => null),
-        internshipService.adminGetInternships({ size: 50 }).catch(() => ({ content: [] })),
+        internshipService.adminGetInternships({ size: 1000 }).catch(() => ({ content: [] })),
         internshipService.adminGetApplications({
           status: applicantFilterStatus !== 'ALL' ? applicantFilterStatus : undefined,
           search: applicantSearch || undefined,
@@ -303,21 +303,28 @@ export const AdminInternships: React.FC = () => {
 
   const handleConfirmDeleteOpening = async () => {
     if (!deletingOpening) return;
-    const targetId = deletingOpening.id;
-    const targetTitle = deletingOpening.title;
+    const backup = deletingOpening;
     setIsDeletingOpening(true);
-
-    // Optimistically remove from state immediately
-    setInternships((prev) => prev.filter((id) => id.id !== targetId));
-    setSelectedOppIds((prev) => prev.filter((id) => id !== targetId));
-    setDeletingOpening(null);
-
     try {
-      await internshipService.adminDeleteInternship(targetId);
-      toast.success(`Opening "${targetTitle}" deleted.`);
+      // Verified soft-delete first; row stays visible if Firebase blocks it.
+      await internshipService.adminDeleteInternship(backup.id);
+      setInternships((prev) => prev.filter((o) => o.id !== backup.id));
+      setSelectedOppIds((prev) => prev.filter((id) => id !== backup.id));
+      setDeletingOpening(null);
+      toast.success(`Opening "${backup.title}" deleted.`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void internshipService
+              .adminRestoreInternship(backup)
+              .then(async () => { toast.success(`Restored "${backup.title}".`); await loadData(); })
+              .catch((e: any) => toast.error(e?.message || 'Could not restore the opening.'));
+          },
+        },
+      });
       await loadData();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to delete opening');
+      toast.error(err.message || 'Failed to delete opening. Nothing was changed.');
       await loadData();
     } finally {
       setIsDeletingOpening(false);
@@ -358,19 +365,25 @@ export const AdminInternships: React.FC = () => {
   const handleConfirmBulkDelete = async () => {
     if (selectedOppIds.length === 0) return;
     const idsToDelete = [...selectedOppIds];
+    const backups = internships.filter((o) => idsToDelete.includes(o.id));
     setBulkActionLoading(true);
-
-    // Optimistically remove from state immediately
-    setInternships((prev) => prev.filter((o) => !idsToDelete.includes(o.id)));
-    setSelectedOppIds([]);
-    setShowBulkDeleteModal(false);
-
     try {
       const res = await internshipService.adminBulkActionInternships('delete', idsToDelete);
-      toast.success(res?.message || `Successfully deleted ${idsToDelete.length} opportunities`);
+      setInternships((prev) => prev.filter((o) => !res.processedIds?.includes(o.id)));
+      setSelectedOppIds([]);
+      setShowBulkDeleteModal(false);
+      toast.success(res?.message || `Successfully deleted ${idsToDelete.length} opportunities`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void Promise.allSettled(backups.map((b) => internshipService.adminRestoreInternship(b)))
+              .then(async () => { toast.success('Openings restored.'); await loadData(); });
+          },
+        },
+      });
       await loadData();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to delete selected opportunities');
+      toast.error(err.message || 'Failed to delete selected opportunities. Nothing was changed.');
       await loadData();
     } finally {
       setBulkActionLoading(false);

@@ -25,3 +25,9 @@ export const isFirebaseConfigured = Boolean(
     firebaseConfig.appId
 );
 
+// Storage is separate: Auth/Firestore can work while uploads cannot.
+// Admin sync checks this instead of silently failing thumbnail/JSON uploads.
+export const isFirebaseStorageConfigured = Boolean(
+  isFirebaseConfigured && firebaseConfig.storageBucket
+);
+

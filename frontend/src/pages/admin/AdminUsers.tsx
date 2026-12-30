@@ -10,6 +10,8 @@ import { UserTable } from '@/components/admin/users/UserTable';
 import { EditUserModal } from '@/components/admin/users/EditUserModal';
 import { ChangeRoleModal } from '@/components/admin/users/ChangeRoleModal';
 import { DeleteConfirmationModal } from '@/components/admin/users/DeleteConfirmationModal';
+import { sendPasswordResetEmail } from 'firebase/auth';
+import { firebaseAuth } from '@/lib/firebase';
 
 export const AdminUsers: React.FC = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -124,16 +126,37 @@ export const AdminUsers: React.FC = () => {
 
   const handleDeleteUser = async () => {
     if (!deletingUser) return;
+    const backup = deletingUser;
     try {
-      await userService.deleteUser(deletingUser.uid);
-      toast.success(`User ${deletingUser.fullName} deleted permanently.`);
-    } catch (e) {
-      toast.error('Failed to delete user account.');
+      await userService.deleteUser(backup.uid);
+      toast.success(`User ${backup.fullName} deleted.`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void userService
+              .restoreUser(backup)
+              .then(() => toast.success(`Restored ${backup.fullName}.`))
+              .catch((e: any) => toast.error(e?.message || 'Could not restore the user.'));
+          },
+        },
+      });
+      setDeletingUser(null);
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to delete user account. Nothing was changed.');
     }
   };
 
   const handleResetPassword = async (user: UserProfile) => {
-    toast.info(`Password reset link dispatched to ${user.email}`);
+    if (!firebaseAuth) {
+      toast.error('Firebase Auth is not configured, so the reset email cannot be sent.');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(firebaseAuth, user.email);
+      toast.success(`Password reset email sent to ${user.email}.`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to send reset email.');
+    }
   };
 
   const handleQuickRegister = async (e: React.FormEvent) => {
@@ -151,12 +174,12 @@ export const AdminUsers: React.FC = () => {
       role: regRole,
       provider: 'password',
       status: 'Active',
-      branch: 'AI & Computer Science',
-      year: '1st Year',
+      branch: '',
+      year: '',
       createdAt: new Date().toISOString(),
-      lastLogin: new Date().toISOString(),
-      isVerified: true,
-      enrolledCoursesCount: 1,
+      lastLogin: '',
+      isVerified: false,
+      enrolledCoursesCount: 0,
     };
     try {
       await userService.updateUser(newUid, newUser);

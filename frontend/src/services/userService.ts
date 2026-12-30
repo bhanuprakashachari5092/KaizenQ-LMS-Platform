@@ -1,4 +1,5 @@
-import { collection, deleteDoc, doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
+import { adminWriteError, assertFirestoreReady, backupAdminRecord } from './adminDataSync';
 import { db } from '@/lib/firebase';
 import type { UserProfile, UserRole, UserStatus, UserStatistics } from '@/types/user';
 
@@ -145,7 +146,12 @@ export class UserService {
     return onSnapshot(
       collection(db, 'profiles'),
       (snap) => {
-        const remoteUsers: UserProfile[] = snap.docs.map((d) => {
+        const remoteUsers: UserProfile[] = snap.docs
+          .filter((d) => {
+            const row: any = d.data();
+            return String(row.status || '').toLowerCase() !== 'deleted' && row.is_deleted !== true;
+          })
+          .map((d) => {
           const row = d.data() as any;
           const email = (row.email || '').toLowerCase();
           const fullName = row.fullName || row.full_name || row.name || email.split('@')[0] || 'Platform User';
@@ -202,26 +208,48 @@ export class UserService {
   }
 
   public async updateUser(uid: string, data: Partial<UserProfile>): Promise<void> {
-    const payload: Partial<UserProfile> = {
-      ...data,
-      updatedAt: new Date().toISOString(),
-    };
-
+    assertFirestoreReady(db, 'Saving the user');
+    const before = this.getLocalUsers().find((u) => u.uid === uid);
+    if (before) backupAdminRecord('user', uid, before);
+    const payload: Partial<UserProfile> = { ...data, updatedAt: new Date().toISOString() };
+    try {
+      await setDoc(
+        doc(db!, 'profiles', uid),
+        {
+          ...(data.fullName ? { fullName: data.fullName, full_name: data.fullName } : {}),
+          ...(data.email ? { email: data.email } : {}),
+          ...(data.role ? { role: data.role } : {}),
+          ...(data.status
+            ? { status: data.status, is_deleted: String(data.status).toLowerCase() === 'deleted' }
+            : {}),
+          updatedAt: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      const saved = await getDoc(doc(db!, 'profiles', uid));
+      if (!saved.exists()) throw new Error('Saved user could not be read back from Firebase.');
+      const row: any = saved.data();
+      if (data.role && String(row.role || '').toLowerCase() !== String(data.role).toLowerCase()) {
+        throw new Error('Saved user role does not match Firebase. Please reload and try again.');
+      }
+      if (data.status && String(row.status || '') !== String(data.status)) {
+        throw new Error('Saved user status does not match Firebase. Please reload and try again.');
+      }
+    } catch (err) {
+      throw adminWriteError('Saving the user', err);
+    }
     const localUsers = this.getLocalUsers();
     const updated = localUsers.map((u) => (u.uid === uid ? { ...u, ...payload } : u));
     this.saveLocalUsers(updated);
+  }
 
-    if (db) {
-      try {
-        await updateDoc(doc(db, 'profiles', uid), {
-          ...(data.fullName ? { fullName: data.fullName, full_name: data.fullName } : {}),
-          ...(data.role ? { role: data.role } : {}),
-          ...(data.status ? { status: data.status } : {}),
-          updatedAt: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-      } catch {}
-    }
+  /** Undo a user delete from its backup record. */
+  public async restoreUser(backup: UserProfile): Promise<void> {
+    await this.updateUser(backup.uid, {
+      ...backup,
+      status: String(backup.status || 'Active').toLowerCase() === 'deleted' ? 'Active' : backup.status,
+    } as Partial<UserProfile>);
   }
 
   /**
@@ -249,13 +277,31 @@ export class UserService {
    * Delete User Account
    */
   public async deleteUser(uid: string): Promise<void> {
-    const localUsers = this.getLocalUsers();
-    const updated = localUsers.filter((u) => u.uid !== uid);
-    this.saveLocalUsers(updated);
-
-    if (db) {
-      try { await deleteDoc(doc(db, 'profiles', uid)); } catch {}
+    assertFirestoreReady(db, 'Deleting the user');
+    const before = this.getLocalUsers().find((u) => u.uid === uid);
+    if (before) backupAdminRecord('user', uid, before);
+    // Soft delete, verified: kept as a Deleted tombstone for Undo and
+    // excluded from every user/student count.
+    try {
+      await setDoc(
+        doc(db!, 'profiles', uid),
+        {
+          status: 'Deleted',
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      const saved = await getDoc(doc(db!, 'profiles', uid));
+      if (!saved.exists() || (saved.data() as any).is_deleted !== true) {
+        throw new Error('User delete could not be verified in Firebase.');
+      }
+    } catch (err) {
+      throw adminWriteError('Deleting the user', err);
     }
+    this.saveLocalUsers(this.getLocalUsers().filter((u) => u.uid !== uid));
   }
 }
 

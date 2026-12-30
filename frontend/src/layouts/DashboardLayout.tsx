@@ -201,6 +201,7 @@ export const DashboardLayout: React.FC = () => {
       accent: 'text-slate-500 dark:text-slate-400',
       items: [
         { name: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
+        { name: 'CRM / ERP', href: '/admin/crm', icon: Users },
         { name: 'Courses', href: '/admin/courses', icon: BookOpen },
         { name: 'Course Content', href: '/admin/course-content', icon: FileText },
         { name: 'Internships', href: '/admin/careers', icon: Briefcase },

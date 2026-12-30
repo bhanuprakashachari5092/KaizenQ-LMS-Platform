@@ -96,6 +96,7 @@ const SettingsPage = lazyLoad(() => import('@/pages/dashboard/SettingsPage'), 'S
 const CoursesList = lazyLoad(() => import('@/pages/courses/CoursesList'), 'CoursesList');
 const CourseView = lazyLoad(() => import('@/pages/courses/CourseView'), 'CourseView');
 const AdminDashboard = lazyLoad(() => import('@/pages/admin/AdminDashboard'), 'AdminDashboard');
+const AdminCrmErp = lazyLoad(() => import('@/pages/admin/AdminCrmErp'), 'AdminCrmErp');
 const Courses = lazyLoad(() => import('@/pages/admin/Courses'), 'Courses');
 const AdminCourseCreate = lazyLoad(() => import('@/pages/admin/AdminCourseCreate'), 'AdminCourseCreate');
 const AdminCourseEdit = lazyLoad(() => import('@/pages/admin/AdminCourseEdit'), 'AdminCourseEdit');
@@ -301,6 +302,8 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/admin/dashboard" replace /> },
       { path: 'dashboard', element: <AdminDashboard /> },
+      { path: 'crm', element: <AdminCrmErp /> },
+      { path: 'erp', element: <AdminCrmErp /> },
       // AI Interviewer must also exist under /admin: admins are redirected
       // away from student routes, so /dashboard/ai-interviewer alone made
       // the feature unreachable (error notice) for admin accounts.

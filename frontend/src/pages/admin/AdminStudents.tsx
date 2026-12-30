@@ -40,6 +40,8 @@ import { GitHubPortfolioDrawer } from '@/components/admin/students/GitHubPortfol
 import { StudentRosterRow } from '@/components/admin/students/StudentRosterRow';
 import { StudentRosterMobileCard } from '@/components/admin/students/StudentRosterMobileCard';
 import { adminNotificationService } from '@/services/adminNotificationService';
+import { sendPasswordResetEmail } from 'firebase/auth';
+import { firebaseAuth } from '@/lib/firebase';
 
 const isPendingStudent = (s: any) => {
   const st = (s.status || '').toLowerCase();
@@ -468,27 +470,43 @@ export const AdminStudents: React.FC = () => {
   };
 
   const handleResetPassword = async (email: string) => {
+    if (!firebaseAuth) {
+      toast.error('Firebase Auth is not configured, so the reset email cannot be sent.');
+      return;
+    }
     try {
-      toast.success(`Password reset verification email dispatched to ${email}!`);
-    } catch (e) {
-      toast.error('Failed to send reset email.');
+      await sendPasswordResetEmail(firebaseAuth, email);
+      toast.success(`Password reset email sent to ${email}.`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to send reset email.');
     }
   };
 
-  const handleDeleteStudent = (id: string) => {
+  const handleDeleteStudent = async (id: string) => {
     const target = students.find((st) => st.id === id || st.uid === id);
     const targetName = target?.name || 'Student';
-    
-    // 1. Optimistic instant UI state update (0ms latency)
-    setStudents((prev) => prev.filter((s) => s.id !== id && s.uid !== id && (target?.email ? s.email?.toLowerCase() !== target.email.toLowerCase() : true)));
-    setSelectedIds((prev) => prev.filter((item) => item !== id && item !== target?.uid));
-    setDeletingStudentId(null);
-    toast.success(`Student account ${targetName} deleted permanently.`);
-
-    // 2. Parallel non-blocking background Firestore & Backend deletion
-    studentService.deleteStudent(id).catch((e) => {
-      console.warn('Background delete student notice:', e);
-    });
+    try {
+      // Verified soft-delete in Firebase first; row stays if it is blocked.
+      await studentService.deleteStudent(id);
+      setStudents((prev) => prev.filter((s) => s.id !== id && s.uid !== id));
+      setSelectedIds((prev) => prev.filter((item) => item !== id && item !== target?.uid));
+      setDeletingStudentId(null);
+      toast.success(`Student account ${targetName} deleted.`, {
+        action: target
+          ? {
+              label: 'Undo',
+              onClick: () => {
+                void studentService
+                  .restoreStudent(target)
+                  .then(() => toast.success(`Restored ${targetName}.`))
+                  .catch((e: any) => toast.error(e?.message || 'Could not restore the student.'));
+              },
+            }
+          : undefined,
+      });
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to delete student. Nothing was changed.');
+    }
   };
 
   const handleSubmitStudentReport = () => {

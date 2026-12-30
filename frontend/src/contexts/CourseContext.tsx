@@ -369,7 +369,9 @@ export const sanitizeCourseList = (list: CourseItem[]): CourseItem[] => {
     }
   });
 
-  return Array.from(map.values()).filter((item) => (item as any).isDeleted !== true);
+  return Array.from(map.values()).filter(
+    (item) => (item as any).isDeleted !== true && (item as any).is_deleted !== true && !(item as any).is_course_part
+  );
 };
 
 const CourseContext = createContext<CourseContextType | undefined>(undefined);
@@ -428,7 +430,7 @@ export const CourseProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const refreshCourses = useCallback(async (forceRefresh = false) => {
     try {
       const courseService = await loadCourseService();
-      const loadedResult = await courseService.getCourses({ limit: 100 }, forceRefresh);
+      const loadedResult = await courseService.getCourses({ limit: 1000 }, forceRefresh);
       const loaded = loadedResult.courses;
       if (Array.isArray(loaded)) {
         const merged = sanitizeCourseList(loaded as any);
@@ -504,41 +506,19 @@ export const CourseProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [courses]);
 
-  const publishedCourses = courses.filter((c) => c.status === 'Published');
+  const publishedCourses = courses.filter((c) => String(c.status || '').toLowerCase() === 'published');
 
   const addCourse = async (coursePayload: Partial<CourseItem>) => {
     const courseService = await loadCourseService();
-    try {
-      let created: any;
-      try {
-        created = await courseService.createCourse(coursePayload as any);
-      } catch {
-        const slug =
-          (coursePayload as any).slug ||
-          String(coursePayload.title || 'course')
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/(^-|-$)/g, '');
-        created = {
-          ...coursePayload,
-          id: String(coursePayload.id || `course_${Date.now().toString(36)}`),
-          slug: slug || `course-${Date.now().toString(36)}`,
-          status: (coursePayload.status || 'published').toLowerCase(),
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-      }
-      await courseService.syncCourseToSupabase(created, false);
-      const mapped = normalizeContextCourse(created);
-      setCourses((prev) => {
-        const next = [mapped, ...prev.filter((c) => String(c.id) !== String(mapped.id))];
-        safeSetLocalStorageCourses(next);
-        return next;
-      });
-    } catch (e) {
-      console.error('Failed to create course in CourseContext:', e);
-      throw e;
-    }
+    // Verified Firestore save inside createCourse; a failure throws and
+    // no local-only course is shown as if it were saved.
+    const created: any = await courseService.createCourse(coursePayload as any);
+    const mapped = normalizeContextCourse(created);
+    setCourses((prev) => {
+      const next = [mapped, ...prev.filter((c) => String(c.id) !== String(mapped.id))];
+      safeSetLocalStorageCourses(next);
+      return next;
+    });
   };
 
   const getCourseById = useCallback((idOrSlug: number | string): CourseItem | undefined => {
@@ -566,19 +546,14 @@ export const CourseProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const nextStatus: 'Published' | 'Draft' = target.status === 'Published' ? 'Draft' : 'Published';
     const nextCourse = { ...target, status: nextStatus, updatedAt: new Date().toISOString() };
+    // Save + verify in Firestore first; UI changes only after success,
+    // so the status is still correct after reload.
+    await courseService.updateCourse(targetId, { status: nextStatus.toLowerCase() as any });
     setCourses((prev) => {
       const next = prev.map((c) => (String(c.id) === targetId ? nextCourse : c));
       safeSetLocalStorageCourses(next);
       return next;
     });
-
-    try {
-      await courseService.updateCourse(targetId, { status: nextStatus.toLowerCase() as any });
-    } catch {}
-    await courseService.syncCourseToSupabase(
-      { ...(nextCourse as any), status: nextStatus.toLowerCase() },
-      false
-    );
   };
 
   const deleteCourse = async (id: number | string) => {
@@ -587,10 +562,8 @@ export const CourseProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const targetId = target ? String(target.id) : String(id);
     const targetSlug = (target as any)?.slug || targetId;
 
-    try {
-      await courseService.deleteCourse(targetId);
-    } catch {}
-    await courseService.syncCourseToSupabase({ id: targetId, slug: targetSlug }, true);
+    // Verified soft-delete; throws (and keeps the row) when Firebase blocks it.
+    await courseService.deleteCourse(targetId);
 
     setCourses((prev) => {
       const next = prev.filter((c) => String(c.id) !== targetId && (c as any).slug !== targetId);
@@ -609,12 +582,10 @@ export const CourseProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     let updated: any = { ...(target || {}), ...updatesWithTimestamp, id: targetId };
-    try {
-      const apiUpdated = await courseService.updateCourse(targetId, updatesWithTimestamp as any);
-      if (apiUpdated) updated = { ...updated, ...apiUpdated };
-    } catch {}
-
-    await courseService.syncCourseToSupabase(updated, false);
+    // Edit must save correctly: verified Firestore write, error surfaces,
+    // local state changes only after the read-back matches.
+    const apiUpdated = await courseService.updateCourse(targetId, updatesWithTimestamp as any);
+    if (apiUpdated) updated = { ...updated, ...apiUpdated };
 
     setCourses((prev) => {
       const next = prev.map((c) => {

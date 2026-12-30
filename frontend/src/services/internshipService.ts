@@ -1,9 +1,10 @@
 import { apiClient, type ApiResponse } from './apiClient';
-import { collection, deleteDoc, doc, getDoc, getDocs, limit as fsLimit, orderBy, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit as fsLimit, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, firebaseAuth } from '@/lib/firebase';
 import { DEFAULT_CAREER_OPENINGS } from './careersService';
 import { firebaseStorage } from '@/lib/firebaseStorage';
+import { adminWriteError, assertFirestoreReady, backupAdminRecord } from './adminDataSync';
 
 const LOCAL_STORAGE_OPPORTUNITIES_KEY = 'kaizenq_custom_opportunities';
 const LOCAL_STORAGE_DELETED_KEY = 'kaizenq_deleted_opportunities';
@@ -196,6 +197,8 @@ function mapInternshipToDb(item: Partial<Internship> & { id: string }): Record<s
     is_featured: Boolean(item.isFeatured),
     active: (item.status || 'PUBLISHED') === 'PUBLISHED' || item.status === 'OPEN',
     deadline: item.deadline || null,
+    is_deleted: String(item.status || '').toUpperCase() === 'DELETED',
+    created_at: item.createdAt || new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
 }
@@ -533,12 +536,17 @@ export const internshipService = {
     // 3. Authoritative Cloud Firestore collection (`internships`)
     try {
       if (db) {
-        const snap = await getDocs(query(collection(db, 'internships'), orderBy('created_at', 'desc')));
+        const snap = await getDocs(collection(db, 'internships'));
         snap.docs.forEach((d) => {
-          const mapped = mapDbToInternship({ id: d.id, ...d.data() });
-          if (!deletedIds.has(mapped.id) && (mapped.status === 'PUBLISHED' || mapped.status === 'OPEN')) {
+          const row: any = d.data();
+          const mapped = mapDbToInternship({ id: d.id, ...row });
+          const status = String(mapped.status || '').toUpperCase();
+          if (status === 'DELETED' || row.is_deleted === true) {
+            // Tombstone: deleted on every device, catalogue cannot revive it.
+            map.delete(mapped.id);
+          } else if (!deletedIds.has(mapped.id) && (status === 'PUBLISHED' || status === 'OPEN')) {
             map.set(mapped.id, mapped);
-          } else if (mapped.status === 'DRAFT' || mapped.status === 'ARCHIVED') {
+          } else if (status === 'DRAFT' || status === 'ARCHIVED' || status === 'CLOSED') {
             map.delete(mapped.id);
           }
         });
@@ -738,7 +746,7 @@ export const internshipService = {
 
     if (db && (auth.uid || auth.email)) {
       try {
-        const snap = await getDocs(query(collection(db, 'internship_applications'), orderBy('applied_at', 'desc')));
+        const snap = await getDocs(collection(db, 'internship_applications'));
         snap.docs.forEach((d) => {
           const row = { id: d.id, ...(d.data() as any) };
           const matches =
@@ -777,7 +785,7 @@ export const internshipService = {
 
     if (db && (auth.uid || auth.email)) {
       try {
-        const snap = await getDocs(query(collection(db, 'internship_enrollments'), orderBy('created_at', 'desc')));
+        const snap = await getDocs(collection(db, 'internship_enrollments'));
         snap.docs.forEach((d) => {
           const row = { id: d.id, ...(d.data() as any) };
           const matches =
@@ -962,10 +970,13 @@ export const internshipService = {
 
     try {
       if (db) {
-        const snap = await getDocs(query(collection(db, 'internships'), orderBy('created_at', 'desc')));
+        const snap = await getDocs(collection(db, 'internships'));
         snap.docs.forEach((docSnap) => {
-          const mapped = mapDbToInternship({ id: docSnap.id, ...docSnap.data() });
-          if (!deletedIds.has(mapped.id) && mapped.status !== 'DELETED') {
+          const row: any = docSnap.data();
+          const mapped = mapDbToInternship({ id: docSnap.id, ...row });
+          if (String(mapped.status || '').toUpperCase() === 'DELETED' || row.is_deleted === true) {
+            map.delete(mapped.id);
+          } else if (!deletedIds.has(mapped.id)) {
             map.set(mapped.id, mapped);
           }
         });
@@ -1016,6 +1027,62 @@ export const internshipService = {
     throw new Error('Opportunity not found.');
   },
 
+  /** Write one internship to Firestore and verify the read-back. Throws on failure. */
+  async writeInternshipVerified(item: Internship, action: string): Promise<void> {
+    assertFirestoreReady(db, action);
+    try {
+      await setDoc(doc(db!, 'internships', item.id), mapInternshipToDb(item), { merge: true });
+      const saved = await getDoc(doc(db!, 'internships', item.id));
+      if (!saved.exists()) throw new Error('Saved opening could not be read back from Firebase.');
+      const row: any = saved.data();
+      if (row.title !== item.title) throw new Error('Saved opening title does not match Firebase. Please reload and try again.');
+      if (String(row.status || '').toUpperCase() !== String(item.status || '').toUpperCase()) {
+        throw new Error('Saved opening status does not match Firebase. Please reload and try again.');
+      }
+    } catch (err) {
+      throw adminWriteError(action, err);
+    }
+  },
+
+  /**
+   * Present-data sync: store the published catalogue openings in Firestore
+   * so Admin, student and public counts are the same number everywhere.
+   * Create-missing only — an edited opening or a delete tombstone is
+   * never overwritten, and nothing is deleted or invented.
+   */
+  async syncCatalogInternshipsToFirebase(): Promise<{ synced: number; unchanged: number; failed: string[] }> {
+    assertFirestoreReady(db, 'Syncing internships to Firebase');
+    const result = { synced: 0, unchanged: 0, failed: [] as string[] };
+    for (const opening of DEFAULT_CAREER_OPENINGS as Internship[]) {
+      try {
+        const snap = await getDoc(doc(db!, 'internships', opening.id));
+        if (snap.exists()) { result.unchanged += 1; continue; }
+        await this.writeInternshipVerified(
+          { ...opening, status: opening.status || 'PUBLISHED' },
+          'Syncing internships to Firebase'
+        );
+        result.synced += 1;
+      } catch (e) {
+        console.warn('[InternshipService] Could not store opening', opening.id, e);
+        result.failed.push(String(opening.title || opening.id));
+      }
+    }
+    return result;
+  },
+
+  /** Undo an internship delete from its backup record. */
+  async adminRestoreInternship(backup: Internship): Promise<Internship> {
+    const restored: Internship = {
+      ...backup,
+      status: String(backup.status || 'PUBLISHED').toUpperCase() === 'DELETED' ? 'PUBLISHED' : backup.status,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.writeInternshipVerified(restored, 'Restoring the opening');
+    unmarkOpportunityAsDeletedLocally(restored.id);
+    saveCustomOpportunityLocally(restored);
+    return restored;
+  },
+
   async adminCreateInternship(payload: Partial<Internship>) {
     const generatedId = `intern-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const slug =
@@ -1062,14 +1129,7 @@ export const internshipService = {
       }
     } catch {}
 
-    if (db) {
-      try {
-        await setDoc(doc(db, 'internships', newItem.id), mapInternshipToDb(newItem), { merge: true });
-      } catch (err) {
-        console.warn('[InternshipService] Firestore create internship notice:', err);
-      }
-    }
-
+    await this.writeInternshipVerified(newItem, 'Creating the opening');
     saveCustomOpportunityLocally(newItem);
     const all = await this.adminGetInternships({ size: 200 });
     void syncInternshipsJsonBucket(all.content);
@@ -1090,17 +1150,12 @@ export const internshipService = {
       updatedAt: new Date().toISOString(),
     };
 
+    if ((existing as Internship)?.id) backupAdminRecord('internship', id, existing);
+    await this.writeInternshipVerified(updatedItem, 'Saving the opening');
+
     try {
       await apiClient.put<ApiResponse<Internship>>(`/admin/careers/opportunities/${id}`, updatedItem);
     } catch {}
-
-    if (db) {
-      try {
-        await setDoc(doc(db, 'internships', updatedItem.id), mapInternshipToDb(updatedItem), { merge: true });
-      } catch (err) {
-        console.warn('[InternshipService] Firestore update internship notice:', err);
-      }
-    }
 
     saveCustomOpportunityLocally(updatedItem);
     const all = await this.adminGetInternships({ size: 200 });
@@ -1113,17 +1168,27 @@ export const internshipService = {
   },
 
   async adminDeleteInternship(id: string) {
-    markOpportunityAsDeletedLocally(id);
+    let existing: Internship | null = null;
+    try { existing = await this.adminGetInternshipById(id); } catch {}
+    if (existing) backupAdminRecord('internship', id, existing);
 
+    // Soft-delete tombstone first, verified by read-back. The document is
+    // kept with status DELETED so Undo works and the catalogue opening
+    // cannot resurrect on another device. Local state changes only after
+    // Firebase confirms — a blocked delete stays visible with an error.
+    const tombstone: Internship = {
+      ...(existing || ({} as Internship)),
+      id,
+      title: existing?.title || 'Deleted opening',
+      status: 'DELETED',
+      updatedAt: new Date().toISOString(),
+    } as Internship;
+    await this.writeInternshipVerified(tombstone, 'Deleting the opening');
+
+    markOpportunityAsDeletedLocally(id);
     try {
       await apiClient.delete(`/admin/careers/opportunities/${id}`);
     } catch {}
-
-    if (db) {
-      try {
-        await deleteDoc(doc(db, 'internships', id));
-      } catch {}
-    }
 
     const all = await this.adminGetInternships({ size: 200 });
     void syncInternshipsJsonBucket(all.content);
@@ -1136,7 +1201,10 @@ export const internshipService = {
   ): Promise<BulkActionResult> {
     if (!ids || ids.length === 0) return { processedCount: 0, failedIds: [], message: 'No opportunities selected' };
 
+    const failedIds: string[] = [];
+    const processedIds: string[] = [];
     for (const id of ids) {
+      try {
       if (action === 'delete') {
         await this.adminDeleteInternship(id);
       } else {
@@ -1148,14 +1216,22 @@ export const internshipService = {
         else if (action === 'unfeature') patch.isFeatured = false;
         await this.adminUpdateInternship(id, patch);
       }
+      processedIds.push(id);
+      } catch {
+        failedIds.push(id);
+      }
     }
-
+    if (processedIds.length === 0) {
+      throw new Error(`Bulk ${action} failed for all ${ids.length} opening(s). Nothing was changed.`);
+    }
     return {
       action,
-      processedCount: ids.length,
-      processedIds: ids,
-      failedIds: [],
-      message: `Executed ${action} on ${ids.length} item(s).`,
+      processedCount: processedIds.length,
+      processedIds,
+      failedIds,
+      message: failedIds.length
+        ? `${action} done for ${processedIds.length} opening(s); ${failedIds.length} failed and were left unchanged.`
+        : `Executed ${action} on ${processedIds.length} item(s).`,
     };
   },
 
@@ -1174,7 +1250,7 @@ export const internshipService = {
 
     if (db) {
       try {
-        const snap = await getDocs(query(collection(db, 'internship_applications'), orderBy('applied_at', 'desc')));
+        const snap = await getDocs(collection(db, 'internship_applications'));
         snap.docs.forEach((d) => map.set(d.id, mapDbToApplication({ id: d.id, ...d.data() })));
       } catch {}
     }
@@ -1220,14 +1296,19 @@ export const internshipService = {
       });
     } catch {}
 
-    if (db) {
-      try {
-        await updateDoc(doc(db, 'internship_applications', id), {
-          status,
-          ...(adminNotes !== undefined ? { admin_notes: adminNotes } : {}),
-          updated_at: new Date().toISOString(),
-        });
-      } catch {}
+    assertFirestoreReady(db, 'Updating the application');
+    try {
+      await setDoc(doc(db!, 'internship_applications', id), {
+        status,
+        ...(adminNotes !== undefined ? { admin_notes: adminNotes } : {}),
+        updated_at: new Date().toISOString(),
+      }, { merge: true });
+      const saved = await getDoc(doc(db!, 'internship_applications', id));
+      if (!saved.exists() || (saved.data() as any).status !== status) {
+        throw new Error('Application status could not be verified in Firebase.');
+      }
+    } catch (err) {
+      throw adminWriteError('Updating the application', err);
     }
 
     const existing = readLocalArray<InternshipApplication>(LOCAL_STORAGE_APPLICATIONS_KEY);
@@ -1268,14 +1349,19 @@ export const internshipService = {
       if (res.data?.data) return res.data.data;
     } catch {}
 
-    if (db) {
-      try {
-        await updateDoc(doc(db, 'internship_applications', id), {
-          status: 'INTERVIEW_SCHEDULED',
-          interview: interviewObj,
-          updated_at: new Date().toISOString(),
-        });
-      } catch {}
+    assertFirestoreReady(db, 'Scheduling the interview');
+    try {
+      await setDoc(doc(db!, 'internship_applications', id), {
+        status: 'INTERVIEW_SCHEDULED',
+        interview: interviewObj,
+        updated_at: new Date().toISOString(),
+      }, { merge: true });
+      const saved = await getDoc(doc(db!, 'internship_applications', id));
+      if (!saved.exists() || (saved.data() as any).status !== 'INTERVIEW_SCHEDULED') {
+        throw new Error('Interview schedule could not be verified in Firebase.');
+      }
+    } catch (err) {
+      throw adminWriteError('Scheduling the interview', err);
     }
 
     const existing = readLocalArray<InternshipApplication>(LOCAL_STORAGE_APPLICATIONS_KEY);
@@ -1313,7 +1399,8 @@ export const internshipService = {
       createdAt: new Date().toISOString(),
     };
 
-    if (db) {
+    assertFirestoreReady(db, 'Enrolling the student');
+    {
       try {
         const existingSnap = await getDocs(
           query(collection(db, 'internship_enrollments'), where('application_id', '==', applicationId), fsLimit(1))
@@ -1345,7 +1432,7 @@ export const internshipService = {
           updated_at: new Date().toISOString(),
         });
       } catch (err) {
-        console.warn('[InternshipService] Firestore enroll student notice:', err);
+        throw adminWriteError('Enrolling the student', err);
       }
     }
 

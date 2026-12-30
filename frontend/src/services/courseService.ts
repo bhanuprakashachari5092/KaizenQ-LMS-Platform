@@ -9,6 +9,7 @@ import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc,
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, firebaseAuth } from '../lib/firebase';
 import { firebaseStorage } from '@/lib/firebaseStorage';
+import { adminWriteError, assertFirestoreReady, backupAdminRecord } from './adminDataSync';
 
 export const DEFAULT_COURSE_PRICES: Record<string, number> = {
   'c-programming-course-id': 199,
@@ -1625,12 +1626,38 @@ class CourseService {
       // 1. Fast & Dynamic: Query Cloud Firestore directly when configured
       if (db) {
         try {
-          const snap = await getDocs(
-            query(collection(db, 'courses'), where('is_deleted', '==', false))
-          );
+          // No where('is_deleted','==',false): Firestore excludes documents
+          // that simply lack the field, which hid real courses from every
+          // count. Read all, then filter deleted/part docs in code.
+          const snap = await getDocs(collection(db, 'courses'));
+          const deletedKeys = new Set<string>();
+          snap.docs.forEach((d) => {
+            const row: any = d.data();
+            if (row.is_deleted === true || row.isDeleted === true) {
+              deletedKeys.add(resolveCourseSlug(String(row.slug || d.id)).toLowerCase());
+              deletedKeys.add(String(d.id).toLowerCase());
+              if (row.title) deletedKeys.add(`title:${normTitle(row.title)}`);
+            }
+          });
           let list = snap.docs
+            .filter((d) => {
+              const row: any = d.data();
+              return row.is_deleted !== true && row.isDeleted !== true && row.is_course_part !== true;
+            })
             .map((d) => this.normalizeCourseToICourse({ id: d.id, ...d.data() }))
             .filter((c) => !isRemovedMockCourse(c) && c.isDeleted !== true);
+          // One course, one row everywhere: collapse duplicate docs that
+          // resolve to the same slug (e.g. legacy empty duplicates),
+          // keeping the richest copy.
+          {
+            const bySlug = new Map<string, any>();
+            for (const c of list as any[]) {
+              const key = resolveCourseSlug(String(c.slug || c.id)).toLowerCase();
+              const prev = bySlug.get(key);
+              if (!prev || compareCourseContent(c, prev) > 0) bySlug.set(key, c);
+            }
+            list = [...bySlug.values()];
+          }
 
           // Merge bundled/Storage catalog so courses always show even when
           // Firestore has not been synced yet (empty collection returned 0).
@@ -1638,6 +1665,13 @@ class CourseService {
             const catalog = await fetchJsonCourseIndex();
             for (const entry of catalog) {
               const key = resolveCourseSlug(String((entry as any).slug || entry.id)).toLowerCase();
+              // A course an admin deleted stays deleted: the bundled
+              // catalogue must never resurrect its tombstone.
+              if (
+                deletedKeys.has(key) ||
+                deletedKeys.has(String((entry as any).id).toLowerCase()) ||
+                deletedKeys.has(`title:${normTitle((entry as any).title)}`)
+              ) continue;
               const dupIdx = list.findIndex((c: any) =>
                 resolveCourseSlug(String(c.slug || c.id)).toLowerCase() === key ||
                 resolveCourseSlug(String(c.id)).toLowerCase() === key ||
@@ -1918,24 +1952,43 @@ class CourseService {
   }
 
   public async syncCourseToFirestore(course: Partial<ICourse> & { id: string }, isDelete = false): Promise<void> {
-    if (!db && !firebaseStorage) return;
+    assertFirestoreReady(db, isDelete ? 'Deleting the course' : 'Saving the course');
+    const store = db!;
     const slug = course.slug || course.id;
 
-    // 1. Sync to Cloud Firestore `courses`
-    if (db) {
-      try {
-        if (isDelete) {
-          await updateDoc(doc(db, 'courses', course.id), {
+    // 1. Sync to Cloud Firestore `courses` — verified, never silent.
+    // A catalogue-only course has no document yet, so delete writes a
+    // tombstone with setDoc/merge instead of failing on updateDoc.
+    try {
+      if (isDelete) {
+        await setDoc(
+          doc(store, 'courses', course.id),
+          {
+            id: course.id,
+            slug,
+            ...(course.title ? { title: course.title } : {}),
             is_deleted: true,
             published: false,
+            status: 'deleted',
             updated_at: new Date().toISOString(),
-          });
-        } else {
-          await this.writeCourseDoc(course);
-        }
-      } catch (fsErr) {
-        console.warn('[CourseService] Firestore courses sync notice:', fsErr);
+          },
+          { merge: true }
+        );
+      } else {
+        await this.writeCourseDoc(course);
       }
+      // Read back: success is only reported for data that is really saved
+      // and will still be there after reload / on another device.
+      const saved = await getDoc(doc(store, 'courses', course.id));
+      if (!saved.exists()) throw new Error('Saved course could not be read back from Firebase.');
+      const row: any = saved.data();
+      if (isDelete && row.is_deleted !== true) throw new Error('Course delete could not be verified in Firebase.');
+      if (!isDelete && row.is_deleted === true) throw new Error('Course is marked deleted in Firebase.');
+      if (!isDelete && course.title && row.title !== course.title) {
+        throw new Error('Saved course title does not match Firebase. Please reload and try again.');
+      }
+    } catch (fsErr) {
+      throw adminWriteError(isDelete ? 'Deleting the course' : 'Saving the course', fsErr);
     }
 
     // 2. Sync to Firebase Storage `courses-json` (`<slug>.json` + `index.json`)
@@ -2061,11 +2114,11 @@ class CourseService {
 
     const createdCourse = this.normalizeCourseToICourse(rawCreated);
 
-    // Update caches and sync to Supabase Postgres + Storage JSON bucket
+    // Firestore first, verified by read-back; local cache only after that.
+    await this.syncCourseToFirestore(createdCourse, false);
     const list = this.getStoredCourses();
     const updatedList = [createdCourse, ...list.filter((c) => c.id !== createdCourse.id)];
     this.saveStoredCourses(updatedList);
-    await this.syncCourseToSupabase(createdCourse, false);
     this.getCoursesCache.clear();
     this.courseDetailsCache.clear();
     if (typeof window !== 'undefined') {
@@ -2133,7 +2186,10 @@ class CourseService {
 
     const finalCourse = this.normalizeCourseToICourse(rawUpdated);
 
-    // Update in local memory, cache & Supabase Postgres + Storage JSON bucket
+    // Backup the present record, then save to Firestore and verify the
+    // read-back before touching local cache or reporting success.
+    if (existing) backupAdminRecord('course', targetCourseId, existing);
+    await this.syncCourseToFirestore(finalCourse, false);
     const list = this.getStoredCourses();
     const idx = list.findIndex((c) => String(c.id) === targetCourseId || c.slug === targetCourseId);
     if (idx !== -1) {
@@ -2142,7 +2198,6 @@ class CourseService {
       list.unshift(finalCourse);
     }
     this.saveStoredCourses(list);
-    await this.syncCourseToSupabase(finalCourse, false);
 
     const finalVer = finalCourse.version ?? finalCourse.revision;
     this.courseDetailsCache.set(targetCourseId, { data: finalCourse, version: finalVer, expiry: Date.now() + 60000 });
@@ -2161,6 +2216,16 @@ class CourseService {
   async deleteCourse(id: string): Promise<boolean> {
     const existing = await this.getCourseBySlugOrId(id).catch(() => null);
     const targetSlug = existing?.slug || id;
+    const targetId = existing ? String(existing.id) : id;
+    if (existing) backupAdminRecord('course', targetId, existing);
+
+    // Soft-delete tombstone in Firestore first, verified by read-back.
+    // The record is kept (is_deleted) so Undo can restore it and the
+    // bundled catalogue cannot resurrect it on other devices.
+    await this.syncCourseToFirestore(
+      { id: targetId, slug: targetSlug, title: existing?.title },
+      true
+    );
 
     try {
       const authHeaders = await getAuthHeadersAsync();
@@ -2170,11 +2235,9 @@ class CourseService {
       });
     } catch {}
 
-    // Update local cache & sync delete to Supabase
     const list = this.getStoredCourses();
-    const filtered = list.filter((c) => String(c.id) !== String(id) && c.slug !== id);
+    const filtered = list.filter((c) => String(c.id) !== String(targetId) && c.slug !== targetSlug);
     this.saveStoredCourses(filtered);
-    await this.syncCourseToSupabase({ id, slug: targetSlug }, true);
     this.getCoursesCache.clear();
     this.courseDetailsCache.clear();
 
@@ -2183,6 +2246,23 @@ class CourseService {
     }
 
     return true;
+  }
+
+  /** Undo a course delete: clear the tombstone and restore prior status. */
+  async restoreCourse(backup: Partial<ICourse> & { id: string }): Promise<ICourse> {
+    const restored = this.normalizeCourseToICourse({
+      ...backup,
+      status: String(backup.status || 'published').toLowerCase() === 'deleted' ? 'published' : backup.status || 'published',
+    } as any);
+    await this.syncCourseToFirestore(restored, false);
+    const list = this.getStoredCourses();
+    this.saveStoredCourses([restored, ...list.filter((c) => String(c.id) !== String(restored.id))]);
+    this.getCoursesCache.clear();
+    this.courseDetailsCache.clear();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shaivika_courses_updated', { detail: { courseId: restored.id, restored: true } }));
+    }
+    return restored;
   }
 
   async publishCourse(id: string): Promise<ICourse | null> {

@@ -32,10 +32,14 @@ import { TodayActivity } from '@/components/admin/students/TodayActivity';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { paymentService } from '@/services/paymentService';
+import { courseService } from '@/services/courseService';
+import { useAuth } from '@/contexts/AuthContext';
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { courses, toggleCourseStatus, refreshCourses } = useCourses();
+  const { userProfile } = useAuth();
+  const [syncStatus, setSyncStatus] = useState('');
 
   const [students, setStudents] = useState<StudentUser[]>([]);
   const [internships, setInternships] = useState<Internship[]>([]);
@@ -73,7 +77,13 @@ export const AdminDashboard: React.FC = () => {
     if (db) {
       unsubs.push(
         onSnapshot(collection(db, 'enrollments'),
-          (snap) => setEnrollmentsCount(snap.size),
+          (snap) =>
+            setEnrollmentsCount(
+              snap.docs.filter((d) => {
+                const row: any = d.data();
+                return row.is_deleted !== true && String(row.status || 'active').toLowerCase() !== 'deleted';
+              }).length
+            ),
           (err) => setLiveError(err.message)),
         onSnapshot(collection(db, 'internship_applications'),
           () => { void loadWorkspaceData(); },
@@ -129,8 +139,8 @@ export const AdminDashboard: React.FC = () => {
     try {
       await toggleCourseStatus(id);
       toast.success('Course visibility updated.');
-    } catch {
-      toast.error('Could not update course status.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not update course status.');
     }
   };
 
@@ -154,9 +164,46 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  // Present-data sync: when an admin opens the dashboard (or taps Sync),
+  // catalogue courses + internship openings that are missing in Firestore
+  // are stored there — create-missing only, edited/deleted records are
+  // never overwritten — so every count shows correctly everywhere.
+  const syncPresentData = async (announce = false) => {
+    if (userProfile?.role !== 'admin') return;
+    setSyncStatus('Syncing present data to Firebase…');
+    try {
+      const [courseResult, internshipResult] = await Promise.all([
+        courseService.syncAllCatalogToFirebase(),
+        internshipService.syncCatalogInternshipsToFirebase(),
+      ]);
+      const synced = courseResult.synced + internshipResult.synced;
+      const failed = [...courseResult.failed, ...internshipResult.failed];
+      await Promise.all([refreshCourses?.(), loadWorkspaceData()]);
+      if (failed.length > 0) {
+        setSyncStatus(`Sync incomplete: could not store ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ` and ${failed.length - 3} more` : ''}.`);
+        toast.error('Some present data could not be stored in Firebase. Check admin permissions/rules.');
+      } else {
+        setSyncStatus(
+          synced > 0
+            ? `Synced ${synced} missing record(s) to Firebase. Counts now match everywhere.`
+            : 'Present data already synced with Firebase. Counts match everywhere.'
+        );
+        if (announce) toast.success(synced > 0 ? `Synced ${synced} record(s) to Firebase.` : 'Already synced with Firebase.');
+      }
+    } catch (err: any) {
+      setSyncStatus(err?.message || 'Sync failed. Nothing was changed.');
+      toast.error(err?.message || 'Sync failed. Nothing was changed.');
+    }
+  };
+
+  useEffect(() => {
+    if (userProfile?.role === 'admin') void syncPresentData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile?.role]);
+
   const handleRefreshAll = async () => {
     toast.info('Syncing latest live data...');
-    await Promise.all([refreshCourses?.(), loadWorkspaceData()]);
+    await syncPresentData(true);
   };
 
   const formatDate = (iso?: string) => {
@@ -192,6 +239,7 @@ export const AdminDashboard: React.FC = () => {
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Live ERP/CRM: courses, internships, applications, students, enrollments and verified revenue from Firestore in real time.
           </p>
+          {syncStatus && <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{syncStatus}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

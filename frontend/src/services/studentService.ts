@@ -1,5 +1,6 @@
 import { createUserWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
-import { collection, deleteDoc, doc, getDocs, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
+import { adminWriteError, assertFirestoreReady, backupAdminRecord } from './adminDataSync';
 import { db, firebaseAuth } from '@/lib/firebase';
 import { getFriendlyAuthErrorMessage, saveLocalAccount } from './authService';
 import type {
@@ -279,10 +280,15 @@ class StudentService {
    */
   async fetchFirestoreStudentsDirectly(): Promise<StudentUser[]> {
     if (!db) return [];
-    const snap = await getDocs(query(collection(db, 'profiles'), where('role', '!=', 'admin')));
+    const snap = await getDocs(collection(db, 'profiles'));
     const remote = snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as any) }))
-      .filter((row: any) => !this.isMockUser(row))
+      .filter((row: any) =>
+        !this.isMockUser(row) &&
+        String(row.role || 'student').toLowerCase() !== 'admin' &&
+        String(row.status || '').toLowerCase() !== 'deleted' &&
+        row.is_deleted !== true
+      )
       .map((row: any) =>
         this.normalizeStudentData({
           ...row,
@@ -311,11 +317,16 @@ class StudentService {
     // Browser localStorage is never merged in, so deleted/stale/sample rows
     // cannot inflate admin counts, and an empty collection shows zero.
     return onSnapshot(
-      query(collection(db, 'profiles'), where('role', '!=', 'admin')),
+      collection(db, 'profiles'),
       (snap) => {
         const remote = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as any) }))
-          .filter((row: any) => !this.isMockUser(row))
+          .filter((row: any) =>
+            !this.isMockUser(row) &&
+            String(row.role || 'student').toLowerCase() !== 'admin' &&
+            String(row.status || '').toLowerCase() !== 'deleted' &&
+            row.is_deleted !== true
+          )
           .map((row: any) =>
             this.normalizeStudentData({
               ...row,
@@ -445,22 +456,44 @@ class StudentService {
   }
 
   async updateStudent(student: StudentUser): Promise<void> {
-    const current = this.getLocalStudents();
-    const updated = current.map((s) => (s.id === student.id || s.uid === student.uid ? student : s));
-    this.saveLocalStudents(updated);
-
-    if (db && student.id) {
-      try {
-        await updateDoc(doc(db, 'profiles', student.id), {
+    assertFirestoreReady(db, 'Saving the student');
+    const uid = student.id || student.uid;
+    if (!uid) throw new Error('Student id is missing, so the change cannot be saved.');
+    const before = this.getLocalStudents().find((s) => s.id === uid || s.uid === uid);
+    if (before) backupAdminRecord('student', uid, before);
+    try {
+      await setDoc(
+        doc(db!, 'profiles', uid),
+        {
           fullName: student.name || student.fullName,
           full_name: student.name || student.fullName,
           email: student.email,
           status: student.status,
+          is_deleted: String(student.status || '').toLowerCase() === 'deleted',
           updatedAt: new Date().toISOString(),
           updated_at: new Date().toISOString(),
-        });
-      } catch {}
+        },
+        { merge: true }
+      );
+      const saved = await getDoc(doc(db!, 'profiles', uid));
+      if (!saved.exists()) throw new Error('Saved student could not be read back from Firebase.');
+      if (String((saved.data() as any).status || '') !== String(student.status || '')) {
+        throw new Error('Saved student status does not match Firebase. Please reload and try again.');
+      }
+    } catch (err) {
+      throw adminWriteError('Saving the student', err);
     }
+    const current = this.getLocalStudents();
+    const updated = current.map((s) => (s.id === student.id || s.uid === student.uid ? student : s));
+    this.saveLocalStudents(updated);
+  }
+
+  /** Undo a student delete from its backup record. */
+  async restoreStudent(backup: StudentUser): Promise<void> {
+    await this.updateStudent({
+      ...backup,
+      status: String(backup.status || 'Active').toLowerCase() === 'deleted' ? 'Active' : backup.status,
+    } as StudentUser);
   }
 
   async toggleStudentStatus(id: string): Promise<StudentUser | null> {
@@ -482,37 +515,49 @@ class StudentService {
   }
 
   async deleteStudent(id: string): Promise<void> {
-    // 1. Purge from real-time student cache
-    const current = this.getLocalStudents();
-    const targetStudent = current.find((s) => s.id === id || s.uid === id);
-    const targetEmail = targetStudent?.email?.toLowerCase();
-    const updated = current.filter((s) => s.id !== id && s.uid !== id && (targetEmail ? s.email?.toLowerCase() !== targetEmail : true));
-    this.saveLocalStudents(updated);
-
-    // 2. Purge from admin users cache
+    assertFirestoreReady(db, 'Deleting the student');
+    const targetStudent = this.getLocalStudents().find((s) => s.id === id || s.uid === id);
+    if (targetStudent) backupAdminRecord('student', id, targetStudent);
+    // Soft delete first, verified by read-back: the profile is kept with
+    // status Deleted so Undo can restore it, counts exclude it everywhere,
+    // and a blocked delete stays visible instead of a false success toast.
     try {
-      const adminUsersRaw = localStorage.getItem('shaivika_admin_users_v3');
-      if (adminUsersRaw) {
-        const adminUsers = JSON.parse(adminUsersRaw);
-        if (Array.isArray(adminUsers)) {
-          const filteredAdmin = adminUsers.filter((u: any) => u.id !== id && u.uid !== id && (targetEmail ? u.email?.toLowerCase() !== targetEmail : true));
-          localStorage.setItem('shaivika_admin_users_v3', JSON.stringify(filteredAdmin));
+      await setDoc(
+        doc(db!, 'profiles', id),
+        {
+          status: 'Deleted',
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      const saved = await getDoc(doc(db!, 'profiles', id));
+      if (!saved.exists() || (saved.data() as any).is_deleted !== true) {
+        throw new Error('Student delete could not be verified in Firebase.');
+      }
+    } catch (err) {
+      throw adminWriteError('Deleting the student', err);
+    }
+    const targetEmail = targetStudent?.email?.toLowerCase();
+    this.saveLocalStudents(
+      this.getLocalStudents().filter(
+        (s) => s.id !== id && s.uid !== id && (targetEmail ? s.email?.toLowerCase() !== targetEmail : true)
+      )
+    );
+    try {
+      const raw = localStorage.getItem('shaivika_admin_users_v3');
+      if (raw) {
+        const users = JSON.parse(raw);
+        if (Array.isArray(users)) {
+          localStorage.setItem(
+            'shaivika_admin_users_v3',
+            JSON.stringify(users.filter((u: any) => u.id !== id && u.uid !== id))
+          );
         }
       }
-    } catch (e) {
-      console.warn('Failed to purge student from admin users cache:', e);
-    }
-
-    // 3. Parallel asynchronous backend & Firestore deletion (non-blocking)
-    const deleteTasks: Promise<any>[] = [
-      fetch(`${API_BASE_URL}/admin/student/${id}`, { method: 'DELETE' }).catch(() => null),
-    ];
-
-    if (db && id) {
-      deleteTasks.push(deleteDoc(doc(db, 'profiles', id)).catch(() => null));
-    }
-
-    await Promise.allSettled(deleteTasks);
+    } catch {}
   }
 
   /**
@@ -898,8 +943,16 @@ class StudentService {
         console.warn('API approve notice:', e);
       }
 
-      if (db) {
-        try { await updateDoc(doc(db, 'profiles', studentId), { status: 'approved', updatedAt: new Date().toISOString(), updated_at: new Date().toISOString() }); } catch {}
+      // Verified Firestore write: approve/reject must survive reload.
+      assertFirestoreReady(db, 'Approved the student');
+      try {
+        await setDoc(doc(db!, 'profiles', studentId), { status: 'approved', is_deleted: false, updatedAt: new Date().toISOString(), updated_at: new Date().toISOString() }, { merge: true });
+        const saved = await getDoc(doc(db!, 'profiles', studentId));
+        if (!saved.exists() || (saved.data() as any).status !== 'approved') {
+          throw new Error('Student status could not be verified in Firebase.');
+        }
+      } catch (err) {
+        throw adminWriteError('Approved the student', err);
       }
 
       return {
@@ -955,8 +1008,16 @@ class StudentService {
         console.warn('API reject notice:', e);
       }
 
-      if (db) {
-        try { await updateDoc(doc(db, 'profiles', studentId), { status: 'rejected', updatedAt: new Date().toISOString(), updated_at: new Date().toISOString() }); } catch {}
+      // Verified Firestore write: approve/reject must survive reload.
+      assertFirestoreReady(db, 'Rejected the student');
+      try {
+        await setDoc(doc(db!, 'profiles', studentId), { status: 'rejected', is_deleted: false, updatedAt: new Date().toISOString(), updated_at: new Date().toISOString() }, { merge: true });
+        const saved = await getDoc(doc(db!, 'profiles', studentId));
+        if (!saved.exists() || (saved.data() as any).status !== 'rejected') {
+          throw new Error('Student status could not be verified in Firebase.');
+        }
+      } catch (err) {
+        throw adminWriteError('Rejected the student', err);
       }
 
       return {
