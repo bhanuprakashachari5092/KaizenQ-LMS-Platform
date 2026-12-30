@@ -19,7 +19,7 @@ const FEATURES = [
   {
     icon: Sparkles,
     title: 'Adaptive ML + reinforcement learning',
-    text: 'Machine learning scores every answer with a clear rubric. Reinforcement learning picks easier or harder next questions from your performance.',
+    text: 'Questions adapt to your level as you answer. No score after every question — one honest final evaluation from all answers, with communication feedback.',
   },
   {
     icon: Award,
@@ -41,7 +41,7 @@ const FEATURES = [
 const FAQS = [
   {
     q: 'What is the KaizenQ AI Interviewer?',
-    a: 'KaizenQ AI Interviewer is a resume-based AI mock interview tool. It reads your resume in your browser and asks voice questions from your skills, projects, achievements, experience, graduation and strengths, then scores every answer and recommends courses for weak topics.',
+    a: 'KaizenQ AI Interviewer is a resume-based AI mock interview tool. It reads your resume in your browser and asks voice questions from your skills, projects, achievements, experience, graduation and strengths, then gives one final evaluation from all your answers and recommends courses for weak topics.',
   },
   {
     q: 'Is the AI mock interview based on my resume?',
@@ -54,6 +54,10 @@ const FAQS = [
   {
     q: 'Is my resume uploaded to a server?',
     a: 'No. Resume parsing, camera and scoring run locally in your browser; your resume and video are not recorded or uploaded. Voice typing uses your browser speech service, and chat/question text may go to our AI/voice server for replies.',
+  },
+  {
+    q: 'Is the first AI interview free?',
+    a: 'Yes. Your first interview with Ananya is free to start — no card and no payment to begin. Practice plans are being planned, and any future price will be shown clearly before you pay.',
   },
   {
     q: 'Who can use the KaizenQ AI Interviewer?',
@@ -72,15 +76,15 @@ export const AiInterviewerLandingPage: React.FC = () => (
       </h1>
       <p className="mx-auto mt-4 max-w-3xl text-base leading-relaxed text-slate-600 dark:text-zinc-300 sm:text-lg">
         Practise a realistic voice interview with questions from your own skills,
-        projects, achievements, experience, graduation and strengths. Get a clear
-        score for every answer and the exact KaizenQ course to improve weak topics.
+        projects, achievements, experience, graduation and strengths. Your first interview is free — no card needed. Get one clear final
+        evaluation and the exact KaizenQ course to improve weak topics.
       </p>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Link
           to="/dashboard/ai-interviewer"
           className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-blue-600 px-6 py-3 font-extrabold text-white shadow-lg shadow-indigo-200 transition hover:from-indigo-500 hover:to-blue-500 dark:shadow-none"
         >
-          Start AI Mock Interview <ArrowRight size={18} />
+          Start Free Interview <ArrowRight size={18} />
         </Link>
         <Link
           to="/courses"
@@ -91,7 +95,13 @@ export const AiInterviewerLandingPage: React.FC = () => (
       </div>
     </section>
 
-    <section aria-label="AI Interviewer features" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <section aria-label="Free first interview" className="rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-indigo-50 p-6 text-center dark:border-emerald-500/30 dark:from-emerald-950/40 dark:to-indigo-950/40">
+        <p className="text-sm font-extrabold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">First interview free</p>
+        <h2 className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">Meet Ananya, your friendly AI interviewer</h2>
+        <p className="mx-auto mt-2 max-w-2xl text-slate-600 dark:text-zinc-300">Resume-skill theory questions, a close friendly voice conversation, visible progress with no long waits, and one final evaluation at the end. Start free today — no card, no payment to begin.</p>
+      </section>
+
+      <section aria-label="AI Interviewer features" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {FEATURES.map((feature) => (
         <article
           key={feature.title}

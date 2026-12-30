@@ -879,7 +879,7 @@ export function buildInterview(
         id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-theory`,
         topic: skill, source: 'skill', resumeRef: skill,
         question: base
-          ? `Your resume lists ${skill}. ${base.question}`
+          ? `${['Your resume lists', 'Let us talk about', 'From your resume,', 'You have mentioned'][Math.abs(i) % 4]} ${skill}${Math.abs(i) % 4 === 2 ? ' first.' : '.'} ${base.question}`
           : `Your resume lists ${skill}. What is ${skill}? Explain how it works and why it is used, with one example.`,
         explain: `Answer in theory order: definition of ${skill}, how it works, why it is used, then one example.`,
         hint: 'Definition first, then how it works, then why it is useful, then one example.',

@@ -94,10 +94,10 @@ function loadVoices(): Promise<SpeechSynthesisVoice[]> {
 // Ananya voice tuning: smooth, sweet, professional Indian English.
 // Slightly slow rate + natural female pitch + a gentle pause between
 // sentences so questions are easy to follow, never rushed or robotic.
-export const ANANYA_RATE = 0.92;
+export const ANANYA_RATE = 0.97; // lively, clear — not slow/boring
 export const ANANYA_PITCH_FEMALE = 1.08;
 export const ANANYA_PITCH_FALLBACK = 1.2;
-export const ANANYA_SENTENCE_PAUSE_MS = 320;
+export const ANANYA_SENTENCE_PAUSE_MS = 180;
 export function splitSentences(text: string): string[] {
   const parts = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [text];
   return parts.map((p) => p.trim()).filter(Boolean);
@@ -1093,12 +1093,12 @@ export const AiInterviewerPage: React.FC = () => {
         setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn && micOnRef.current;
-        const ackText = `${warmAnswerAck(candidateName, memoryRef.current.languageStyle, index, 'next')} ${ordered[next].question}`;
+        const ackText = `${warmAnswerAck(candidateName, memoryRef.current.languageStyle, index, 'next', { done: index + 1, total: questions.length })} ${ordered[next].question}`;
         setVoiceNote(`Ananya: ${ackText}`);
         if (voiceOn) say(ackText, 'feedback'); else setAiState('listening');
       }
       setSubmitting(false);
-    }, 900); // brief thinking pause, like a real interviewer
+    }, 350); // short thinking pause — no long waits, users must not get bored
   };
 
   submitAnswerRef.current = submitAnswer;
@@ -1525,7 +1525,7 @@ export const AiInterviewerPage: React.FC = () => {
           <div>
             <h1 className="font-heading text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl dark:text-white">KaizenQ AI Interviewer</h1>
             <p className="mt-1 text-base text-slate-600 dark:text-slate-400">
-              {stage === 'lobby' ? 'Check your camera, mic and resume, then join.'
+              {stage === 'lobby' ? 'Your first interview with Ananya is free. Check camera, mic and resume, then start.'
                 : stage === 'interview' ? `Interview in progress · Question ${index + 1} of ${questions.length}`
                 : 'Interview complete'}
             </p>
@@ -1574,6 +1574,18 @@ export const AiInterviewerPage: React.FC = () => {
                   <input value={callNameEdit ?? suggestedCallName} onChange={(e) => setCallNameEdit(e.target.value)}
                     className={`${lobbyInput} font-normal`} placeholder="Your name (optional)" autoComplete="given-name" />
                 </label>
+              </section>
+
+              <section className="rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-indigo-50 p-5 shadow-sm dark:border-emerald-500/30 dark:from-emerald-950/40 dark:to-indigo-950/40" aria-label="Free first interview">
+                <p className="text-sm font-extrabold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">First interview free</p>
+                <h2 className="mt-1 text-xl font-extrabold text-slate-950 dark:text-white">Start free with Ananya — no card, no payment to begin</h2>
+                <ul className="mt-3 space-y-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                  <li>✓ Questions from your own resume skills — theory, projects and experience</li>
+                  <li>✓ Friendly voice conversation, in English or Telugish style</li>
+                  <li>✓ One final evaluation at the end: score, communication and weak topics</li>
+                  <li>✓ Short, engaging flow — progress shown, no long waits</li>
+                </ul>
+                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Practice plans are being planned. Starting your first interview is free today; we will never charge you without showing the price first.</p>
               </section>
 
               <section className={`${lobbyCard} space-y-4`}>
@@ -1672,7 +1684,7 @@ export const AiInterviewerPage: React.FC = () => {
                 )}
                 <button type="button" onClick={joinInterview} disabled={readingFile || camPerm === 'requesting' || micPerm === 'requesting'}
                   className="group flex min-h-14 w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-indigo-600 to-blue-600 px-4 text-lg font-bold text-white shadow-lg shadow-indigo-600/25 transition hover:from-indigo-700 hover:to-blue-700 active:scale-[0.99] disabled:opacity-60 dark:shadow-none">
-                  {readingFile ? 'Reading your resume' : 'Join interview'} <ArrowRight size={20} className="transition-transform group-hover:translate-x-1" />
+                  {readingFile ? 'Reading your resume' : 'Start free interview'} <ArrowRight size={20} className="transition-transform group-hover:translate-x-1" />
                 </button>
               </section>
             </div>
@@ -1740,6 +1752,22 @@ export const AiInterviewerPage: React.FC = () => {
               <span className="text-sm font-bold text-indigo-700 dark:text-indigo-400">
                 Question {index + 1} / {questions.length} · {current.topic}
               </span>
+              <div aria-label={`Progress: ${scores.length} of ${questions.length} answers done`}>
+                <div className="h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-zinc-700">
+                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600 transition-all duration-500"
+                    style={{ width: `${Math.round((scores.length / Math.max(1, questions.length)) * 100)}%` }} />
+                </div>
+                <p className="mt-1.5 text-xs font-semibold text-slate-600 dark:text-zinc-300">
+                  {scores.length} done · {Math.max(0, questions.length - scores.length)} to go
+                  {scores.length >= Math.ceil(questions.length / 2) && scores.length < questions.length ? ' · Halfway there, keep going!' : ''}
+                  {index + 1 === questions.length ? ' · Last question — finish strong!' : ''}
+                </p>
+                <div className="mt-1 flex gap-1" aria-hidden>
+                  {questions.map((q, i) => (
+                    <span key={q.id} className={`h-1.5 flex-1 rounded-full ${i < scores.length ? 'bg-emerald-500' : i === index ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-zinc-700'}`} />
+                  ))}
+                </div>
+              </div>
               {adaptiveNote && <p className="text-xs text-slate-600 dark:text-zinc-400">{adaptiveNote}</p>}
               <p className="text-lg font-bold leading-snug">{current.question}</p>
               {!showExplain ? (

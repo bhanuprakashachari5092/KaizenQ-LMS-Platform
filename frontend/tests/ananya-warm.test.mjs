@@ -100,7 +100,7 @@ test('nervous/sorry/ready replies warm and named in both styles', () => {
 });
 
 test('page wires warmth into greeting, ack, follow-up and final only', () => {
-  assert.match(page, /warmAnswerAck\(candidateName, memoryRef\.current\.languageStyle, index, 'next'\)/);
+  assert.match(page, /warmAnswerAck\(candidateName, memoryRef\.current\.languageStyle, index, 'next', \{ done: index \+ 1, total: questions\.length \}\)/);
   assert.match(page, /warmAnswerAck\(candidateName, memoryRef\.current\.languageStyle, index, 'followup'\)/);
   assert.match(page, /it is lovely to talk with you/);
   assert.match(page, /mee tho matladatam naaku chala santosham/);

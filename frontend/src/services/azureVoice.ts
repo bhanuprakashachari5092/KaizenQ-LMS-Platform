@@ -31,7 +31,7 @@ export async function tryAzureSpeak(text: string): Promise<boolean> {
     let url = blobCache.get(clean);
     if (!url) {
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 4000); // fast browser-voice fallback, never 15s silence
+      const timer = window.setTimeout(() => controller.abort(), 2000); // fast browser-voice fallback, never a long silence; users must not wait/bore
       let res: Response;
       try {
         res = await fetch(`${AI_TUTOR_API_BASE_URL}/ai/tts`, {

@@ -215,22 +215,54 @@ export function warmEncouragement(
   return options[Math.abs(turn) % options.length];
 }
 
-/** Warm acknowledgement after an answer — encouragement, never a score. */
+/** Warm acknowledgement after an answer — short, varied, encouraging,
+ * never a score. Milestones (halfway / last question) keep momentum so
+ * the flow never feels repetitive or boring. */
 export function warmAnswerAck(
   candidateName?: string, languageStyle?: 'telugish' | 'english', turn = 0,
   kind: 'next' | 'followup' = 'next',
+  progress?: { done: number; total: number },
 ): string {
   const first = spokenFirstName(candidateName);
   const who = first ? `, ${first}` : '';
-  const encouragement = warmEncouragement(candidateName, languageStyle, turn);
-  if (languageStyle === 'telugish') {
-    return kind === 'followup'
-      ? `Thank you${who}, meeru cheppindi baaga vinnanu. ${encouragement} Inko chinna follow-up question aduguthanu.`
-      : `Thank you${who}, meeru cheppindi baaga vinnanu. ${encouragement} Sare, next question ki velldam.`;
+  const telugish = languageStyle === 'telugish';
+  if (kind === 'followup') {
+    const options = telugish ? [
+      `Thank you${who}, baaga vinnanu. Inko chinna follow-up question aduguthanu.`,
+      `Super${who}, alage confident ga. Oka follow-up question.`,
+      `Baagundi${who}, meeru baaga try chestunnaru. Follow-up question aduguthanu.`,
+      `Thank you${who}, nenu mee tho unnanu. Chinna follow-up question.`,
+    ] : [
+      `Thank you${who}, I listened to you carefully. One small follow-up question.`,
+      `Lovely${who}, keep that confidence. A quick follow-up question.`,
+      `Well done${who}, you are doing well. One follow-up question.`,
+      `Thank you${who}, I am with you. A small follow-up question.`,
+    ];
+    return options[(Math.abs(turn) + 3) % options.length];
   }
-  return kind === 'followup'
-    ? `Thank you${who}, I listened to you carefully. ${encouragement} Let me ask you one small follow-up question.`
-    : `Thank you${who}, I listened to you carefully. ${encouragement} Now, let us go to the next question.`;
+  if (progress && progress.total > 1 && progress.done >= progress.total - 1) {
+    return telugish
+      ? `Thank you${who}, idhi last question. Strong ga finish cheyandi, meeru cheyagalaru.`
+      : `Thank you${who}, this is the last question. Finish strong, you can do this.`;
+  }
+  if (progress && progress.total > 2 && progress.done === Math.ceil(progress.total / 2)) {
+    return telugish
+      ? `Thank you${who}, sagam complete ayyindi. Meeru baaga chestunnaru, alage continue cheyandi. Next question.`
+      : `Thank you${who}, halfway done already. You are doing really well, keep going. Next question.`;
+  }
+  const options = telugish ? [
+    `Thank you${who}, baaga vinnanu. Next question ki velldam.`,
+    `Super${who}, confident ga unnaru. Next question.`,
+    `Baagundi${who}, alage free ga matladandi. Next question aduguthanu.`,
+    `Thank you${who}, mee effort nachindi. Sare, next question.`,
+  ] : [
+    `Thank you${who}, I listened to you carefully. Now, let us go to the next question.`,
+    `Lovely${who}, keep that confidence. Next question.`,
+    `Well done${who}, speak freely like this. Here is your next question.`,
+    `Thank you${who}, wonderful effort. Now, the next question.`,
+  ];
+  // Turn 1 keeps the classic warm line; other turns rotate for variety.
+  return options[(Math.abs(turn) + 3) % options.length];
 }
 
 /** Kind professional boundary for personal/romantic/contact requests. */
