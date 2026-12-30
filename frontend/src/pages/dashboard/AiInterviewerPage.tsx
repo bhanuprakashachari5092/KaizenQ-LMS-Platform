@@ -295,6 +295,8 @@ export const AiInterviewerPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   // Camera / mic / location (local only)
   const [cameraOn, setCameraOn] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [camStuck, setCamStuck] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [camPerm, setCamPerm] = useState<PermState>('idle');
   const [micPerm, setMicPerm] = useState<PermState>('idle');
@@ -491,13 +493,59 @@ export const AiInterviewerPage: React.FC = () => {
     return () => { window.removeEventListener('focus', recheck); document.removeEventListener('visibilitychange', recheck); };
   }, []);
 
-  // Attach stream to self-view whenever camera turns on / stage changes.
-  useEffect(() => {
-    if (videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => undefined);
+  // Attach self-view: VIDEO TRACK ONLY. The combined stream also carries
+  // the mic audio track, and React's muted attribute does not reliably
+  // set the muted property — Android Chrome then blocks play() as
+  // autoplay-with-sound and the PiP stays black even though camera
+  // permission was granted. Force muted/playsInline as properties and
+  // retry play on loadedmetadata/canplay.
+  const attachSelfView = useCallback((el?: HTMLVideoElement | null) => {
+    const video = el || videoRef.current;
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!video || !track) return;
+    track.enabled = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    const currentStream = video.srcObject as MediaStream | null;
+    if (!currentStream || currentStream.getVideoTracks()[0] !== track
+      || currentStream.getAudioTracks().length) {
+      video.srcObject = new MediaStream([track]);
     }
-  }, [cameraOn, stage]);
+    const tryPlay = () => { void video.play().catch(() => undefined); };
+    video.onloadedmetadata = tryPlay;
+    video.oncanplay = tryPlay;
+    video.onplaying = () => { setVideoReady(true); setCamStuck(false); };
+    tryPlay();
+  }, []);
+  const selfVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el) attachSelfView(el);
+  }, [attachSelfView]);
+  useEffect(() => { attachSelfView(); }, [cameraOn, stage, sharing, attachSelfView]);
+  // Frame check: granted camera but no frames in 3s = stuck black PiP.
+  // Show a clear retry instead of silent black (site bug, not the phone).
+  useEffect(() => {
+    if (!cameraOn) { setVideoReady(false); setCamStuck(false); return; }
+    const t = window.setTimeout(() => {
+      const v = videoRef.current;
+      if (!v || v.videoWidth === 0 || v.readyState < 2) {
+        attachSelfView();
+        window.setTimeout(() => {
+          const v2 = videoRef.current;
+          if (!v2 || v2.videoWidth === 0) setCamStuck(true);
+        }, 1500);
+      }
+    }, 3000);
+    return () => window.clearTimeout(t);
+  }, [cameraOn, stage, attachSelfView]);
+  const retryCamera = async () => {
+    setCamStuck(false); setVideoReady(false);
+    streamRef.current?.getVideoTracks().forEach((t) => { t.stop(); streamRef.current?.removeTrack(t); });
+    if (videoRef.current) videoRef.current.srcObject = null;
+    const ok = await requestOneRef.current('video');
+    if (ok) window.setTimeout(() => attachSelfView(), 100);
+  };
   useEffect(() => {
     if (sharing && screenVideoRef.current && screenStreamRef.current) {
       screenVideoRef.current.srcObject = screenStreamRef.current;
@@ -618,10 +666,7 @@ export const AiInterviewerPage: React.FC = () => {
     });
     if (kind === 'video') { setCamPerm('granted'); setCameraOn(true); setCamNote(''); }
     else { setMicPerm('granted'); setMicOn(true); setMicNote(''); startMicLevel(streamRef.current); }
-    if (videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => undefined);
-    }
+    window.setTimeout(() => attachSelfView(), 50);
     watchCameraTrack(streamRef.current);
     return true;
   };
@@ -1253,7 +1298,22 @@ export const AiInterviewerPage: React.FC = () => {
   const selfTile = (small: boolean) => (
     <div className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-100 via-sky-50 to-slate-200 ring-1 ring-slate-200 dark:from-zinc-800 dark:via-zinc-800 dark:to-zinc-900 dark:ring-zinc-700 ${small ? 'h-full w-full' : 'aspect-video w-full'}`}>
       {cameraOn ? (
-        <video ref={videoRef} autoPlay muted playsInline className="h-full w-full -scale-x-100 object-cover" />
+        <>
+          <video ref={selfVideoRef} autoPlay muted playsInline className="h-full w-full -scale-x-100 object-cover" />
+          {!videoReady && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-900/85 p-2 text-center">
+              <span className="text-xs font-bold text-white">
+                {camStuck ? 'Camera is on but picture is not coming. Tap retry.' : 'Camera starting…'}
+              </span>
+              {camStuck && (
+                <button type="button" onClick={() => void retryCamera()}
+                  className="min-h-11 touch-manipulation rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white">
+                  Retry camera
+                </button>
+              )}
+            </div>
+          )}
+        </>
       ) : (
         <div className="flex h-full w-full items-center justify-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-indigo-600 text-2xl font-extrabold text-white">You</div>

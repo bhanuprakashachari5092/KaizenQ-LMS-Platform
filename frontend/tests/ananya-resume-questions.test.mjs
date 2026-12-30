@@ -68,3 +68,14 @@ test('page switches on command instead of scoring it', () => {
   assert.match(page, /resumeFollowUp\(current, result\.missing\)/);
   assert.doesNotMatch(page, /Can you add one more point about this/);
 });
+
+test('camera PiP: video-only stream, forced mute, frame check, retry', () => {
+  assert.match(page, /new MediaStream\(\[track\]\)/);
+  assert.match(page, /video\.muted = true/);
+  assert.match(page, /video\.playsInline = true/);
+  assert.match(page, /onloadedmetadata = tryPlay/);
+  assert.match(page, /ref=\{selfVideoRef\}/);
+  assert.match(page, /Retry camera/);
+  assert.match(page, /Camera is on but picture is not coming/);
+  assert.doesNotMatch(page, /videoRef\.current\.srcObject = streamRef\.current/);
+});
