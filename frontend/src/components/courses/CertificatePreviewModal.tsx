@@ -89,6 +89,8 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
     let objectUrl = '';
     setPreviewLoading(true);
     setPreviewError('');
+    setPreviewImage('');
+    setPreviewUrl('');
     (async () => {
       try {
         let token: string | null = null;

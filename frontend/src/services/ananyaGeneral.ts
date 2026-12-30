@@ -137,30 +137,6 @@ export function learnFromChat(memory: AnanyaMemory, raw: string): AnanyaMemory {
   if (fav) next.favourite![fav[1].toLowerCase()] = cleanFact(fav[2]);
   const from = text.match(/\b[Ii] (?:am|come) from\s+([A-Z][A-Za-z ]{1,30})/);
   if (from) next.fromPlace = cleanFact(from[1]);
-  if (/^(avuna|nijama|really|oh|wow)[\s!?.]*$/i.test(text)) {
-    const variants = style === 'telugish'
-      ? [`Avunu${hi}, nijame. Meeru free ga matladithe naaku chala santosham.`,
-         `Nijame${hi}. Ilage matladukundam, interview kuda easy ga anipistundi.`]
-      : [`Yes${hi}, really. I enjoy talking freely with you like this.`,
-         `Truly${hi}. Talking like this makes the interview feel easy.`];
-    const variant = pickVariant(ctx.memory, 'followup', variants.length, turn);
-    return { reply: `${variants[variant]}${back}`, category: 'followup', variant, topic: null, style };
-  }
-  if (/^(inka cheppu|tell me more|and then|tarvata)[\s!?.]*$/i.test(text)) {
-    const body = style === 'telugish'
-      ? `Sare${hi}, inka cheptanu. Meeru roju konchem practice chesthe, confidence automatic ga perugutundi. Adi nenu chala mandi students lo chusanu.`
-      : `Sure${hi}. If you practise a little every day, confidence grows automatically. I have seen this with many students.`;
-    return { reply: `${body}${back}`, category: 'tell-more', variant: 0, topic: null, style };
-  }
-  if (/\b(what do you think|do you think|your opinion|should i|advice|suggestion)\b/i.test(text)) {
-    const variants = style === 'telugish'
-      ? [`Naa opinion${hi}, meeru simple ga, nijayithi ga matladandi. Interviewer ki ade nachutundi. Tondara padakandi.`,
-         `Nenu cheppedi okkate${hi}: roju practice, simple words, confidence. Ade mee success ki dari.`]
-      : [`My honest opinion${hi}: speak simply and honestly. Interviewers like that most. Do not rush.`,
-         `One advice from me${hi}: daily practice, simple words, confidence. That is the path to success.`];
-    const variant = pickVariant(ctx.memory, 'advice', variants.length, turn);
-    return { reply: `${variants[variant]}${back}`, category: 'advice', variant, topic: null, style };
-  }
   const topic = detectTopic(text);
   if (topic) next.topics[topic] = (next.topics[topic] || 0) + 1;
   return next;

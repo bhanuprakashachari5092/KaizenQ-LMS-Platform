@@ -50,7 +50,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   };
 
   const [fullName, setFullName] = useState(() =>
-    userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : '')
+    (userProfile as any)?.fullName || userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : '')
   );
 
   const [email, setEmail] = useState(() =>
@@ -58,13 +58,12 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   );
 
   const [phone, setPhone] = useState(() => userProfile?.phone || '');
-  const [location, setLocation] = useState('India');
+  const [location, setLocation] = useState(() => (userProfile as any)?.location || ''); // never invent a location
   const [jobTitle, setJobTitle] = useState(() => userProfile?.headline || '');
   const [website, setWebsite] = useState('');
   const [github, setGithub] = useState(() =>
-    userProfile?.githubUsername
-      ? `https://github.com/${userProfile.githubUsername}`
-      : ''
+    (userProfile as any)?.githubUrl ||
+    (userProfile?.githubUsername ? `https://github.com/${userProfile.githubUsername}` : '')
   );
   const [linkedin, setLinkedin] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string>(() => {
@@ -106,39 +105,53 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
 
     // 1. Initial hydration from user-scoped local storage
     const scopedName = localStorage.getItem(getStorageKey('fullname'));
-    setFullName(scopedName || userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : ''));
+    setFullName(scopedName || (userProfile as any)?.fullName || userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : ''));
 
     const scopedEmail = localStorage.getItem(getStorageKey('email'));
     setEmail(scopedEmail || userProfile?.email || user?.email || '');
 
     const scopedPhone = localStorage.getItem(getStorageKey('phone'));
-    if (scopedPhone !== null) setPhone(scopedPhone);
+    if (scopedPhone) setPhone(scopedPhone);
     else if (userProfile?.phone) setPhone(userProfile.phone);
 
     const scopedLoc = localStorage.getItem(getStorageKey('location'));
     if (scopedLoc) setLocation(scopedLoc);
+    else if ((userProfile as any)?.location) setLocation((userProfile as any).location);
 
     const scopedTitle = localStorage.getItem(getStorageKey('title'));
     if (scopedTitle) setJobTitle(scopedTitle);
     else if (userProfile?.headline) setJobTitle(userProfile.headline);
 
     const scopedWebsite = localStorage.getItem(getStorageKey('website'));
-    if (scopedWebsite !== null) setWebsite(scopedWebsite);
+    if (scopedWebsite) setWebsite(scopedWebsite);
+    else if ((userProfile as any)?.portfolio) setWebsite((userProfile as any).portfolio);
 
     const scopedGithub = localStorage.getItem(getStorageKey('github'));
     if (scopedGithub) setGithub(scopedGithub);
+    else if ((userProfile as any)?.githubUrl) setGithub((userProfile as any).githubUrl);
     else if (userProfile?.githubUsername) setGithub(`https://github.com/${userProfile.githubUsername}`);
-    else if (user?.email) setGithub(`https://github.com/${user.email.split('@')[0]}`);
+    // Never guess a GitHub URL from the email prefix — invented links
+    // inflate the ATS score with a profile that may not be the student's.
 
     const scopedLinkedin = localStorage.getItem(getStorageKey('linkedin'));
-    if (scopedLinkedin !== null) setLinkedin(scopedLinkedin);
+    if (scopedLinkedin) setLinkedin(scopedLinkedin);
+    else if ((userProfile as any)?.linkedinUrl) setLinkedin((userProfile as any).linkedinUrl);
+    else if ((userProfile as any)?.linkedin) setLinkedin((userProfile as any).linkedin);
 
     const scopedSummary = localStorage.getItem(getStorageKey('summary'));
     if (scopedSummary) setSummary(scopedSummary);
+    else if ((userProfile as any)?.bio) setSummary((userProfile as any).bio);
 
     const scopedSkills = localStorage.getItem(getStorageKey('skills'));
     if (scopedSkills) {
       try { setSkills(JSON.parse(scopedSkills)); } catch {}
+    } else {
+      // Real profile skills/frameworks only — never invented defaults.
+      const profileSkills = [
+        ...(((userProfile as any)?.skills as any[]) || []),
+        ...(((userProfile as any)?.frameworks as any[]) || []),
+      ].filter((x: any) => typeof x === 'string' && x.trim());
+      if (profileSkills.length > 0) setSkills(Array.from(new Set(profileSkills)));
     }
 
     const scopedExp = localStorage.getItem(getStorageKey('experience'));
@@ -147,8 +160,17 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
     }
 
     const scopedEd = localStorage.getItem(getStorageKey('education'));
+    let draftEd: any[] = [];
     if (scopedEd) {
-      try { setEducation(JSON.parse(scopedEd)); } catch {}
+      try { draftEd = JSON.parse(scopedEd); } catch {}
+    }
+    if (Array.isArray(draftEd) && draftEd.length > 0) setEducation(draftEd);
+    else if ((userProfile as any)?.college || (userProfile as any)?.branch) {
+      setEducation([{
+        degree: (userProfile as any).branch || '',
+        school: (userProfile as any).college || '',
+        duration: [(userProfile as any).year, (userProfile as any).semester].filter(Boolean).join(' '),
+      }]);
     }
 
     const scopedProj = localStorage.getItem(getStorageKey('projects'));
@@ -180,12 +202,12 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           const d = json.data;
           if (d.fullName) setFullName(d.fullName);
           if (d.email) setEmail(d.email);
-          if (d.phone !== undefined) setPhone(d.phone);
+          if (d.phone) setPhone(d.phone);
           if (d.location) setLocation(d.location);
           if (d.title) setJobTitle(d.title);
-          if (d.website !== undefined) setWebsite(d.website);
+          if (d.website) setWebsite(d.website);
           if (d.github) setGithub(d.github);
-          if (d.linkedin !== undefined) setLinkedin(d.linkedin);
+          if (d.linkedin) setLinkedin(d.linkedin);
           if (d.summary) setSummary(d.summary);
           if (d.photoUrl) setPhotoUrl(d.photoUrl);
           if (typeof d.showPhoto === 'boolean') setShowPhoto(d.showPhoto);
@@ -200,7 +222,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
         }
       })
       .catch(() => {});
-  }, [userId, userProfile?.name, userProfile?.email, user?.email]);
+  }, [userId, userProfile, user?.email, user?.displayName]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -290,10 +312,12 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   const handleAutoImport = () => {
     const certService = new CertificateService();
     const realCerts = certService.getCertificates(userId);
+    let imported = 0;
     
     if (realCerts.length > 0) {
       const importedCerts = realCerts.map(c => `KaizenQ LMS: ${c.courseTitle} (ID: ${c.verificationId})`);
       setCertifications(importedCerts);
+      imported += importedCerts.length;
       localStorage.setItem(getStorageKey('certifications'), JSON.stringify(importedCerts));
     }
 
@@ -305,12 +329,14 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
         if (Array.isArray(pSkills) && pSkills.length > 0) {
           const mergedSkills = Array.from(new Set([...skills, ...pSkills]));
           setSkills(mergedSkills);
+          imported += pSkills.length;
           localStorage.setItem(getStorageKey('skills'), JSON.stringify(mergedSkills));
         }
       }
     } catch {}
 
-    toast.success('⚡ Auto-imported verified certificates & skills into resume!');
+    if (imported > 0) toast.success('Auto-imported your verified certificates & skills into the resume.');
+    else toast.info('Nothing to auto-import yet. Add your skills and projects in Resume Settings.');
   };
 
   const handleAddSkill = () => {
@@ -482,6 +508,24 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           </button>
         </div>
       </div>
+
+      {skills.length === 0 && projects.length === 0 && experience.length === 0 && (
+        <div className="no-print p-4 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+          <p className="font-bold">Your resume is empty, so the ATS score is low and no job roles can match yet.</p>
+          <p>Add your real skills, projects and experience in Resume Settings — the score and ML job-role matching update automatically from what you add. Nothing is invented for you.</p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" onClick={handleAutoImport} className="px-3.5 py-2 text-xs font-bold bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 rounded-xl cursor-pointer">
+              Auto-Import My Certificates &amp; Skills
+            </button>
+            <Link to="/settings?section=resume" className="px-3.5 py-2 text-xs font-bold bg-white dark:bg-zinc-800 border border-amber-300 dark:border-amber-700 rounded-xl">
+              Add Skills &amp; Projects
+            </Link>
+            <Link to="/profile" className="px-3.5 py-2 text-xs font-bold bg-white dark:bg-zinc-800 border border-amber-300 dark:border-amber-700 rounded-xl">
+              Complete Profile
+            </Link>
+          </div>
+        </div>
+      )}
 
       <ResumeAtsPanel resume={resumeData} />
 
