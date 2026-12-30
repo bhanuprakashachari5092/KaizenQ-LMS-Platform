@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   FileText, 
@@ -94,6 +94,10 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
   const [newEd, setNewEd] = useState({ degree: '', school: '', duration: '' });
   const [newProj, setNewProj] = useState({ name: '', tech: '', link: '', desc: '' });
   const [isSaving, setIsSaving] = useState(false);
+  const [isImportingResume, setIsImportingResume] = useState(false);
+  const [importedResumeName, setImportedResumeName] = useState('');
+  const [importedResumeSummary, setImportedResumeSummary] = useState('');
+  const resumeFileRef = useRef<HTMLInputElement>(null);
   const [showVipModal, setShowVipModal] = useState(false);
   const [isVipUnlocked] = useState<boolean>(() =>
     localStorage.getItem('shaivika_vip_unlocked') === 'true' || userProfile?.role === 'admin'
@@ -309,6 +313,41 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
     }
   };
 
+
+  // Add / upload an existing resume (PDF) -> parse in browser -> autofill
+  // every builder field so ATS score + ML job roles update immediately.
+  const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsImportingResume(true);
+    try {
+      const { importResumeFile, importedCounts } = await import('@/services/resumeImport');
+      const r = await importResumeFile(file);
+      if (r.fullName) { setFullName(r.fullName); localStorage.setItem(getStorageKey('fullname'), r.fullName); }
+      if (r.jobTitle) { setJobTitle(r.jobTitle); localStorage.setItem(getStorageKey('title'), r.jobTitle); }
+      if (r.email) { setEmail(r.email); localStorage.setItem(getStorageKey('email'), r.email); }
+      if (r.phone) { setPhone(r.phone); localStorage.setItem(getStorageKey('phone'), r.phone); }
+      if (r.location) { setLocation(r.location); localStorage.setItem(getStorageKey('location'), r.location); }
+      if (r.website) { setWebsite(r.website); localStorage.setItem(getStorageKey('website'), r.website); }
+      if (r.github) { setGithub(r.github); localStorage.setItem(getStorageKey('github'), r.github); }
+      if (r.linkedin) { setLinkedin(r.linkedin); localStorage.setItem(getStorageKey('linkedin'), r.linkedin); }
+      if (r.summary) { setSummary(r.summary); localStorage.setItem(getStorageKey('summary'), r.summary); }
+      if (r.skills.length) { setSkills(r.skills); localStorage.setItem(getStorageKey('skills'), JSON.stringify(r.skills)); }
+      if (r.experience.length) { setExperience(r.experience); localStorage.setItem(getStorageKey('experience'), JSON.stringify(r.experience)); }
+      if (r.education.length) { setEducation(r.education); localStorage.setItem(getStorageKey('education'), JSON.stringify(r.education)); }
+      if (r.projects.length) { setProjects(r.projects); localStorage.setItem(getStorageKey('projects'), JSON.stringify(r.projects)); }
+      if (r.certifications.length) { setCertifications(r.certifications); localStorage.setItem(getStorageKey('certifications'), JSON.stringify(r.certifications)); }
+      setImportedResumeName(file.name);
+      setImportedResumeSummary(importedCounts(r));
+      toast.success(`Resume added: ${importedCounts(r)}. ATS score and job roles updated below.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not read this resume file. Please upload a text PDF.');
+    } finally {
+      setIsImportingResume(false);
+    }
+  };
+
   const handleAutoImport = () => {
     const certService = new CertificateService();
     const realCerts = certService.getCertificates(userId);
@@ -514,6 +553,9 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           <p className="font-bold">Your resume is empty, so the ATS score is low and no job roles can match yet.</p>
           <p>Add your real skills, projects and experience in Resume Settings — the score and ML job-role matching update automatically from what you add. Nothing is invented for you.</p>
           <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" onClick={() => resumeFileRef.current?.click()} className="px-3.5 py-2 text-xs font-bold bg-indigo-600 text-white border border-indigo-600 rounded-xl cursor-pointer">
+              Upload Resume (PDF)
+            </button>
             <button type="button" onClick={handleAutoImport} className="px-3.5 py-2 text-xs font-bold bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 rounded-xl cursor-pointer">
               Auto-Import My Certificates &amp; Skills
             </button>
@@ -526,6 +568,51 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ mode = 'edit' }) =
           </div>
         </div>
       )}
+
+
+      {/* Add / upload existing resume — fills ATS Checker automatically */}
+      <div className="no-print p-5 rounded-3xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-zinc-900 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <Upload className="w-4 h-4 text-indigo-500" /> Add Your Resume
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1">
+              Already have a resume? Upload the PDF — we read it in your browser and fill your
+              skills, projects, experience and education automatically. Your ATS score and
+              ML job-role matching update instantly below. Nothing is uploaded to a server.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => resumeFileRef.current?.click()}
+            disabled={isImportingResume}
+            className="shrink-0 px-5 py-3 text-sm font-black bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-2xl flex items-center justify-center gap-2 shadow-md cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+            <span>{isImportingResume ? 'Reading resume...' : 'Upload Resume (PDF)'}</span>
+          </button>
+          <input
+            ref={resumeFileRef}
+            type="file"
+            accept=".pdf,.txt,.md,application/pdf"
+            className="hidden"
+            aria-label="Upload resume PDF"
+            onChange={handleResumeUpload}
+          />
+        </div>
+        <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+          Steps: 1) Tap <strong>Upload Resume (PDF)</strong> &nbsp;2) Choose your resume file (max 5 MB)
+          &nbsp;3) Check the filled details and ATS score below, then tap <strong>Save Draft</strong>.
+          Word (.docx) files: first save/export as PDF, then upload.
+        </p>
+        {importedResumeName && (
+          <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4" />
+            Added: {importedResumeName}{importedResumeSummary ? ` — ${importedResumeSummary}` : ''}
+          </p>
+        )}
+      </div>
 
       <ResumeAtsPanel resume={resumeData} />
 
