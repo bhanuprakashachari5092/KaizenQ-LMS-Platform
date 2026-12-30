@@ -1,0 +1,24 @@
+{
+  "name": "KaizenQ",
+  "short_name": "KaizenQ",
+  "description": "KaizenQ AI LMS - courses, AI Tutor, AI Interviewer and certificates.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0284c7",
+  "icons": [
+    {
+      "src": "https://res.cloudinary.com/kggovcsf/image/upload/f_auto,q_auto,w_192,h_192,c_fit/v1787058675/Kaizen_Q_Symbol_Logo1.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://res.cloudinary.com/kggovcsf/image/upload/f_auto,q_auto,w_512,h_512,c_fit/v1787058675/Kaizen_Q_Symbol_Logo1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

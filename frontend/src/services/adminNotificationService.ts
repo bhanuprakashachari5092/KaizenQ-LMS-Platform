@@ -1,4 +1,4 @@
-import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 export interface AdminNotification {
@@ -30,13 +30,12 @@ class AdminNotificationService {
       const q = query(
         collection(db, 'notifications'),
         where('recipientRole', '==', 'admin'),
-        orderBy('createdAt', 'desc'),
-        limit(50)
+        limit(200)
       );
       return onSnapshot(
         q,
         (snapshot) => {
-          if (snapshot.empty) return;
+          if (snapshot.empty) { this.saveNotifications([]); return; }
           const remote: AdminNotification[] = snapshot.docs.map((d) => {
             const row = d.data() as any;
             const createdAt = row.createdAt || row.created_at;

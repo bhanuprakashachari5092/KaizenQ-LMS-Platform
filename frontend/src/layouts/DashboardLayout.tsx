@@ -499,6 +499,26 @@ export const DashboardLayout: React.FC = () => {
                     })}
                   </div>
 
+                  {webNotificationService.getPermission() !== 'granted' && (
+                    <div className="px-3 pt-2 shrink-0">
+                      <button
+                        onClick={async () => {
+                          const perm = await webNotificationService.requestPermission();
+                          if (perm === 'granted') {
+                            await webNotificationService.subscribeToWebPush().catch(() => null);
+                            toast.success('Browser notifications enabled on this device.');
+                          } else {
+                            toast.error('Notifications blocked. Allow them in browser site settings.');
+                          }
+                          setNotificationsOpen(false);
+                        }}
+                        className="w-full min-h-10 rounded-lg bg-blue-600 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Enable browser / app notifications
+                      </button>
+                    </div>
+                  )}
+
                   {/* Notifications List */}
                   <div className="p-3 space-y-2 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
                     {filteredNotifications.length === 0 ? (

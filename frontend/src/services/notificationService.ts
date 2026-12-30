@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, limit, onSnapshot, query, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { webNotificationService } from './webNotificationService';
 import { toast } from 'sonner';
@@ -19,30 +19,7 @@ export interface NotificationItem {
 const LOCAL_STORAGE_KEY = 'shaivika_realtime_notifications_v2';
 const DELETED_NOTIFS_KEY = 'shaivika_deleted_notifications_v1';
 
-const DEFAULT_ENTERPRISE_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif_welcome_system',
-    title: 'Welcome to KaizenQ AI LMS 3.0',
-    desc: 'Your AI learning engine, interactive sandboxes, and skill analytics are fully active.',
-    time: 'Just now',
-    read: false,
-    type: 'system',
-    createdAt: new Date().toISOString(),
-    link: '/dashboard',
-    recipientRole: 'all',
-  },
-  {
-    id: 'notif_c_compiler_ready',
-    title: 'C Programming Sandbox Active',
-    desc: 'Interactive GCC Compiler is now live in Practice Hub with 10+ code labs and live console.',
-    time: '15m ago',
-    read: false,
-    type: 'assignment',
-    createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-    link: '/dashboard?tab=practice-hub',
-    recipientRole: 'all',
-  },
-];
+const DEFAULT_ENTERPRISE_NOTIFICATIONS: NotificationItem[] = []; // real notifications only, no seeded/demo rows
 
 class NotificationService {
   private listeners: Set<(items: NotificationItem[]) => void> = new Set();
@@ -113,7 +90,7 @@ class NotificationService {
     const deletedIds = this.getDeletedIds();
     let unsubscribeSnapshot: (() => void) | null = null;
     try {
-      const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(50));
+      const q = query(collection(db, 'notifications'), limit(200)); // no orderBy: docs missing createdAt must not disappear; sorted below
       unsubscribeSnapshot = onSnapshot(
         q,
         (snapshot) => {
@@ -122,10 +99,9 @@ class NotificationService {
             .filter(
               (row: any) =>
                 !deletedIds.has(row.id) &&
-                (!row.recipientId && !row.recipient_id
-                  ? true
-                  : (row.recipientId || row.recipient_id) === userId ||
-                    (row.recipientRole || row.recipient_role) === 'all')
+                ((row.recipientId || row.recipient_id) === userId ||
+                  (!row.recipientId && !row.recipient_id &&
+                    ((row.recipientRole || row.recipient_role || 'all') === 'all')))
             )
             .map((row: any) => {
               const createdAt = row.createdAt || row.created_at || new Date().toISOString();
@@ -142,7 +118,8 @@ class NotificationService {
                 recipientRole: row.recipientRole || row.recipient_role,
               };
             });
-          if (items.length > 0) this.saveLocalNotifications(items);
+          items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+          this.saveLocalNotifications(items.slice(0, 50)); // empty snapshot = truly empty, clear stale/fake cache
         },
         () => {}
       );
@@ -196,6 +173,11 @@ class NotificationService {
   async markAllAsRead(): Promise<void> {
     const current = this.getLocalNotifications();
     this.saveLocalNotifications(current.map((item) => ({ ...item, read: true })));
+    if (db) {
+      await Promise.allSettled(
+        current.filter((i) => !i.read).map((i) => updateDoc(doc(db!, 'notifications', i.id), { read: true }))
+      );
+    }
   }
 
   async clearAll(): Promise<void> {
