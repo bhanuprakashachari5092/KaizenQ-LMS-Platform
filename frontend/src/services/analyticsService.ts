@@ -1,4 +1,4 @@
-import { doc, getDoc, increment, setDoc } from 'firebase/firestore';
+import { doc, getDoc, increment, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '@/lib/firebase';
 
 export interface DailyVisitorPoint {
@@ -151,14 +151,14 @@ export const analyticsService = {
       days.push({ dateKey: toDateKey(d), day: toDayLabel(d) });
     }
 
-    const local = readLocalStats();
     const pageTotals: Record<string, number> = {};
 
     const dailyTrend: DailyVisitorPoint[] = await Promise.all(
       days.map(async ({ dateKey, day }) => {
-        let visitors = local[dateKey]?.visitors || 0;
-        let pageViews = local[dateKey]?.pageViews || 0;
-        let pages: Record<string, number> = local[dateKey]?.pages || {};
+        // Firestore only: the admin's own browser cache is not site traffic.
+        let visitors = 0;
+        let pageViews = 0;
+        let pages: Record<string, number> = {};
 
         if (isFirebaseConfigured && db) {
           try {
@@ -170,7 +170,7 @@ export const analyticsService = {
               pages = (data.pages && typeof data.pages === 'object') ? data.pages : {};
             }
           } catch {
-            // keep local fallback
+            // No record / no access: show zero, never invented local numbers.
           }
         }
 
@@ -216,5 +216,70 @@ export const analyticsService = {
       todayVisitors: todayPoint.visitors,
       todayViews: todayPoint.pageViews,
     };
+  },
+
+  /** Real-time last-7-days visitor stats (live Firestore day documents). */
+  subscribeLast7DaysStats(
+    callback: (stats: SiteVisitorStats) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    if (!isFirebaseConfigured || !db) {
+      callback({
+        dailyTrend: [], topPages: [], total7dVisitors: 0,
+        total7dViews: 0, todayVisitors: 0, todayViews: 0,
+      });
+      return () => {};
+    }
+    const days: { dateKey: string; day: string }[] = [];
+    const now = new Date();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      days.push({ dateKey: toDateKey(d), day: toDayLabel(d) });
+    }
+    const byDate = new Map<string, { visitors: number; pageViews: number; pages: Record<string, number> }>();
+    const emit = () => {
+      const pageTotals: Record<string, number> = {};
+      const dailyTrend = days.map(({ dateKey, day }) => {
+        const row = byDate.get(dateKey) || { visitors: 0, pageViews: 0, pages: {} };
+        Object.entries(row.pages).forEach(([k, v]) => {
+          pageTotals[k] = (pageTotals[k] || 0) + (Number(v) || 0);
+        });
+        return { day, date: dateKey, visitors: row.visitors, pageViews: row.pageViews };
+      });
+      const rawPages = Object.entries(pageTotals)
+        .filter(([, views]) => views > 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5);
+      const pagesSum = rawPages.reduce((s, [, v]) => s + v, 0) || 1;
+      const todayPoint = dailyTrend[dailyTrend.length - 1] || { visitors: 0, pageViews: 0 };
+      callback({
+        dailyTrend,
+        topPages: rawPages.map(([key, views]) => {
+          const meta = ROUTE_META[key] || { path: `/${key}`, label: key };
+          return { key, path: meta.path, label: meta.label, views, share: Math.round((views / pagesSum) * 100) };
+        }),
+        total7dVisitors: dailyTrend.reduce((s, d) => s + d.visitors, 0),
+        total7dViews: dailyTrend.reduce((s, d) => s + d.pageViews, 0),
+        todayVisitors: todayPoint.visitors,
+        todayViews: todayPoint.pageViews,
+      });
+    };
+    const unsubs = days.map(({ dateKey }) =>
+      onSnapshot(
+        doc(db, COLLECTION_NAME, dateKey),
+        (snap) => {
+          const data = snap.exists() ? (snap.data() as any) : {};
+          byDate.set(dateKey, {
+            visitors: Number(data.visitors || 0),
+            pageViews: Number(data.pageViews || 0),
+            pages: data.pages && typeof data.pages === 'object' ? data.pages : {},
+          });
+          emit();
+        },
+        (err) => onError?.(err instanceof Error ? err : new Error(String(err)))
+      )
+    );
+    return () => unsubs.forEach((u) => u());
   },
 };

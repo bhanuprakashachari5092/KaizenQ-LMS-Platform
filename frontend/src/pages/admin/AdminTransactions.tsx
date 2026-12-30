@@ -30,21 +30,36 @@ export const AdminTransactions: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [loadError, setLoadError] = useState('');
   const loadTransactions = useCallback(async () => {
     setLoading(true);
     try {
       const list = await paymentService.getAllTransactions();
       setTransactions(list);
-    } catch {
-      toast.error('Failed to load transaction history.');
+      setLoadError('');
+    } catch (err: any) {
+      setLoadError(err?.message || 'Failed to load transaction history.');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadTransactions();
-  }, [loadTransactions]);
+  // Real-time: verified payments appear here the moment Firestore changes.
+  useEffect(
+    () =>
+      paymentService.subscribeToTransactions(
+        (list) => {
+          setTransactions(list);
+          setLoadError('');
+          setLoading(false);
+        },
+        (err) => {
+          setLoadError(err.message);
+          setLoading(false);
+        }
+      ),
+    []
+  );
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -106,7 +121,7 @@ export const AdminTransactions: React.FC = () => {
               Transaction History
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Completed course purchases and verified student payments.
+              Live server-verified course payments from Firestore. Unverified browser claims are not counted as revenue.
             </p>
           </div>
         </div>
@@ -131,6 +146,10 @@ export const AdminTransactions: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 text-rose-600 text-sm">{loadError}</div>
+      )}
 
       {/* Summary Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

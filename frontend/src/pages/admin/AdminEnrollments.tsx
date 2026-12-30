@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import { isAdminUserEmail } from '@/utils/adminAuth';
@@ -74,12 +74,13 @@ export const AdminEnrollments: React.FC = () => {
       (snap) => setUnreadIds(snap.docs.filter((d) => (d.data() as any).read === false).map((d) => d.id)),
       () => setUnreadIds([])
     );
-    // Quiz signal for dropout risk (read-only, admin-only rules). Failure
-    // only removes the quiz signal; enrollments still show.
-    getDocs(query(collection(db, 'quizAttempts'), orderBy('created_at', 'desc'), limit(500)))
-      .then((snap) => { setQuizAttempts(snap.docs.map((d) => d.data() as DropoutRiskQuizAttempt)); setQuizUnavailable(false); })
-      .catch(() => { setQuizAttempts([]); setQuizUnavailable(true); });
-    return () => { unsubEnroll(); unsubNotif(); };
+    // Quiz signal for dropout risk, live (read-only, admin-only rules).
+    const unsubQuiz = onSnapshot(
+      query(collection(db, 'quizAttempts'), orderBy('created_at', 'desc'), limit(500)),
+      (snap) => { setQuizAttempts(snap.docs.map((d) => d.data() as DropoutRiskQuizAttempt)); setQuizUnavailable(false); },
+      () => { setQuizAttempts([]); setQuizUnavailable(true); }
+    );
+    return () => { unsubEnroll(); unsubNotif(); unsubQuiz(); };
   }, [isAdmin]);
 
   const riskById = useMemo(() => {

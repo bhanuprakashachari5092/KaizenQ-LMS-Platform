@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { AssignmentSubmissionsTable } from '@/components/admin/students/AssignmentSubmissionsTable';
 import { TodayActivity } from '@/components/admin/students/TodayActivity';
@@ -15,20 +15,21 @@ export const AdminAssessments: React.FC = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    (async () => {
-      if (!db) { setError('Firebase is not configured.'); setLoading(false); return; }
-      try {
-        const [a, f, e] = await Promise.allSettled([
-          getDocs(query(collection(db, 'quizAttempts'), orderBy('created_at', 'desc'), limit(500))),
-          getDocs(collection(db, 'courseFollowers')),
-          getDocs(collection(db, 'enrollments')),
-        ]);
-        if (a.status === 'fulfilled') setAttempts(a.value.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-        if (f.status === 'fulfilled') setFollowers(f.value.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-        if (e.status === 'fulfilled') setEnrollments(e.value.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-      } catch (err: any) { setError(err?.message || 'Failed to load tracking data.'); }
-      setLoading(false);
-    })();
+    if (!db) { setError('Firebase is not configured.'); setLoading(false); return; }
+    // Live Firestore tracking data; every count updates in real time.
+    const onErr = (err: any) => { setError(err?.message || 'Failed to load tracking data.'); setLoading(false); };
+    const unsubs = [
+      onSnapshot(
+        query(collection(db, 'quizAttempts'), orderBy('created_at', 'desc'), limit(500)),
+        (snap) => { setAttempts(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))); setLoading(false); },
+        onErr
+      ),
+      onSnapshot(collection(db, 'courseFollowers'),
+        (snap) => setFollowers(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))), onErr),
+      onSnapshot(collection(db, 'enrollments'),
+        (snap) => setEnrollments(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))), onErr),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, []);
 
   const perCourse = useMemo(() => {

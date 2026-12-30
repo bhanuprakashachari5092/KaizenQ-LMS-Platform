@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, orderBy, query, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, onSnapshot, orderBy, query, setDoc } from 'firebase/firestore';
 import { API_BASE_URL, API_CONFIGURED, AI_API_BASE_URL, AI_API_CONFIGURED, ensureJsonResponse } from '@/config/api';
 import { db, firebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 
@@ -16,6 +16,7 @@ export interface TransactionRecord {
   paymentId: string;
   couponCode?: string;
   status: 'Completed';
+  verification?: string;
   paidAt: string;
 }
 
@@ -283,30 +284,48 @@ export class PaymentService {
   }
 
   /**
-   * 5. Fetch all completed course transactions for Admin Transaction History
+   * 5. Fetch all completed course transactions for Admin Transaction History.
+   * Only server-verified records count: a browser-written
+   * `client_unverified` claim is never shown as revenue.
    */
+  private static isVerifiedCompleted(t: TransactionRecord): boolean {
+    const status = String(t.status || '').toLowerCase();
+    return (status === 'completed' || status === 'paid') && t.verification !== 'client_unverified';
+  }
+
   async getAllTransactions(): Promise<TransactionRecord[]> {
-    // Server-written records only. Local receipt caches are not merged in:
-    // admin history must reflect verified payments, not browser claims (C3).
-
-    if (isFirebaseConfigured && db) {
-      try {
-        const snap = await getDocs(
-          query(collection(db, 'payments'), orderBy('paidAt', 'desc'))
-        );
-        const remote = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
-          .filter((t) => String(t.status || '').toLowerCase() === 'completed' || String(t.status || '').toLowerCase() === 'paid');
-
-        return remote.sort(
-          (a, b) => new Date(b.paidAt || 0).getTime() - new Date(a.paidAt || 0).getTime()
-        );
-      } catch (err) {
-        console.warn('[PaymentService] Firestore getAllTransactions notice:', err);
-      }
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Firebase is not configured, so payment history cannot be loaded.');
     }
+    const snap = await getDocs(query(collection(db, 'payments'), orderBy('paidAt', 'desc')));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
+      .filter((t) => PaymentService.isVerifiedCompleted(t))
+      .sort((a, b) => new Date(b.paidAt || 0).getTime() - new Date(a.paidAt || 0).getTime());
+  }
 
-    return [];
+  /** Real-time verified transactions for Admin ERP (live Firestore). */
+  subscribeToTransactions(
+    callback: (list: TransactionRecord[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    if (!isFirebaseConfigured || !db) {
+      onError?.(new Error('Firebase is not configured, so payment history cannot be loaded.'));
+      callback([]);
+      return () => {};
+    }
+    return onSnapshot(
+      query(collection(db, 'payments'), orderBy('paidAt', 'desc')),
+      (snap) => {
+        callback(
+          snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
+            .filter((t) => PaymentService.isVerifiedCompleted(t))
+            .sort((a, b) => new Date(b.paidAt || 0).getTime() - new Date(a.paidAt || 0).getTime())
+        );
+      },
+      (err) => onError?.(err instanceof Error ? err : new Error(String(err)))
+    );
   }
 }
 

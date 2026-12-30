@@ -160,8 +160,21 @@ export const AdminStudents: React.FC = () => {
     return () => window.removeEventListener('shaivika_student_updated', handleUpdate);
   }, [loadStudents]);
 
-  // Top Statistics
-  const stats = useMemo(() => studentService.calculateStudentStats(students), [students]);
+  // Top Statistics from ALL live Firestore students (not just this page).
+  const [allStudents, setAllStudents] = useState<StudentUser[]>([]);
+  useEffect(
+    () =>
+      studentService.subscribeToStudents((list) => {
+        setAllStudents(list);
+        void loadStudents();
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const stats = useMemo(
+    () => studentService.calculateStudentStats(allStudents.length ? allStudents : students),
+    [allStudents, students]
+  );
 
   // Unique branches & years for filter dropdowns
   const uniqueBranches = useMemo(() => {

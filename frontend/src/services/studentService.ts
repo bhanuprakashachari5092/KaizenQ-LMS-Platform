@@ -154,7 +154,7 @@ class StudentService {
       joined: data.joined || (data.createdAt
         ? new Date(data.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
         : 'Recently'),
-      joinedAt: data.joinedAt || data.createdAt || new Date().toISOString(),
+      joinedAt: data.joinedAt || data.createdAt || data.created_at || '',
       courses: data.courses || data.courseCount || data.enrolledCoursesCount || 0,
       courseCount: data.courseCount || data.courses || 0,
       completedCourses: data.completedCourses || data.completedCoursesCount || 0,
@@ -164,9 +164,9 @@ class StudentService {
       provider: isGithub ? 'github.com' : (data.provider || 'password'),
       githubUsername: calculatedUsername,
       githubConnected: Boolean(data.githubConnected),
-      branch: data.branch || 'AI & Computer Science',
-      year: data.year || '1st Year',
-      college: data.college || 'Shaivika AI Foundation Institute',
+      branch: data.branch || '',
+      year: data.year || '',
+      college: data.college || '',
       phone: data.phone || '',
       github: data.github || (calculatedUsername ? `https://github.com/${calculatedUsername}` : undefined),
       githubUrl: data.githubUrl || (calculatedUsername ? `https://github.com/${calculatedUsername}` : undefined),
@@ -174,11 +174,11 @@ class StudentService {
       portfolio: data.portfolio || '',
       bio: data.bio || '',
       skills: data.skills || [],
-      emailVerified: data.emailVerified ?? data.isVerified ?? true,
-      isVerified: data.isVerified ?? data.emailVerified ?? true,
-      createdAt: data.createdAt || new Date().toISOString(),
-      lastLogin: data.lastLogin || new Date().toISOString(),
-      updatedAt: data.updatedAt || new Date().toISOString(),
+      emailVerified: data.emailVerified ?? data.isVerified ?? false,
+      isVerified: data.isVerified ?? data.emailVerified ?? false,
+      createdAt: data.createdAt || data.created_at || '',
+      lastLogin: data.lastLogin || data.last_login || '',
+      updatedAt: data.updatedAt || data.updated_at || '',
       certificates: data.certificates || [],
       // Results are only shown when they exist; nothing is filled in here.
       quizScores: data.quizScores,
@@ -278,69 +278,41 @@ class StudentService {
    * Directly fetch all students from Firestore students and users collections.
    */
   async fetchFirestoreStudentsDirectly(): Promise<StudentUser[]> {
-    const currentLocal = this.getLocalStudents();
-    if (!db) return currentLocal;
-
-    try {
-      const snap = await getDocs(query(collection(db, 'profiles'), where('role', '!=', 'admin')));
-      if (!snap.empty) {
-        const remote = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as any) }))
-          .filter((row: any) => !this.isMockUser(row))
-          .map((row: any) =>
-            this.normalizeStudentData({
-              ...row,
-              id: row.id,
-              uid: row.id,
-              fullName: row.fullName || row.full_name || row.name,
-              name: row.fullName || row.full_name || row.name,
-              photoURL: row.photoURL || row.avatar_url,
-            })
-          );
-        const finalStudents = this.deduplicateStudents([...remote, ...currentLocal]);
-        this.saveLocalStudents(finalStudents);
-        return finalStudents;
-      }
-      return currentLocal;
-    } catch {
-      return currentLocal;
-    }
+    if (!db) return [];
+    const snap = await getDocs(query(collection(db, 'profiles'), where('role', '!=', 'admin')));
+    const remote = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .filter((row: any) => !this.isMockUser(row))
+      .map((row: any) =>
+        this.normalizeStudentData({
+          ...row,
+          id: row.id,
+          uid: row.id,
+          fullName: row.fullName || row.full_name || row.name,
+          name: row.fullName || row.full_name || row.name,
+          photoURL: row.photoURL || row.avatar_url,
+        })
+      );
+    return this.deduplicateStudents(remote);
   }
 
   /**
    * Subscribe to real-time student updates from Firestore database and local storage.
    */
-  subscribeToStudents(callback: (students: StudentUser[]) => void): () => void {
-    const handleUpdate = () => {
-      const latest = this.getLocalStudents();
-      callback(latest);
-    };
-
-    const initialData = this.getLocalStudents();
-    callback(initialData);
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('shaivika_student_updated', handleUpdate);
-      window.addEventListener('storage', handleUpdate);
-    }
-
-    this.fetchFirestoreStudentsDirectly().then((fetched) => {
-      if (fetched.length > 0) callback(fetched);
-    });
-
+  subscribeToStudents(
+    callback: (students: StudentUser[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
     if (!db) {
-      return () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('shaivika_student_updated', handleUpdate);
-          window.removeEventListener('storage', handleUpdate);
-        }
-      };
+      callback([]);
+      return () => {};
     }
-
-    const unsubscribe = onSnapshot(
+    // Real-time truth: only the live Firestore `profiles` snapshot is shown.
+    // Browser localStorage is never merged in, so deleted/stale/sample rows
+    // cannot inflate admin counts, and an empty collection shows zero.
+    return onSnapshot(
       query(collection(db, 'profiles'), where('role', '!=', 'admin')),
       (snap) => {
-        if (snap.empty) return;
         const remote = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as any) }))
           .filter((row: any) => !this.isMockUser(row))
@@ -354,20 +326,13 @@ class StudentService {
               photoURL: row.photoURL || row.avatar_url,
             })
           );
-        const finalStudents = this.deduplicateStudents([...remote, ...this.getLocalStudents()]);
-        this.saveLocalStudents(finalStudents);
-        callback(finalStudents);
+        callback(this.deduplicateStudents(remote));
       },
-      () => {}
-    );
-
-    return () => {
-      unsubscribe();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('shaivika_student_updated', handleUpdate);
-        window.removeEventListener('storage', handleUpdate);
+      (err) => {
+        console.warn('[studentService] profiles subscription error:', err);
+        onError?.(err instanceof Error ? err : new Error(String(err)));
       }
-    };
+    );
   }
 
   registerSignedUpStudent(
@@ -844,8 +809,8 @@ class StudentService {
       console.warn('API fetchStudentsPaginated notice (falling back):', e?.message || e);
     }
 
-    // Client-side fallback if backend API is unreachable
-    const all = this.getLocalStudents();
+    // Firestore fallback if backend API is unreachable (never browser cache)
+    const all = await this.fetchFirestoreStudentsDirectly();
     let filtered = [...all];
 
     if (status && status !== 'all' && status !== 'ALL') {
@@ -853,8 +818,8 @@ class StudentService {
       else if (status === 'approved') filtered = filtered.filter((s) => s.approved || s.status === 'approved' || s.status === 'Active');
       else if (status === 'rejected') filtered = filtered.filter((s) => s.status === 'rejected');
       else if (status === 'suspended') filtered = filtered.filter((s) => s.status === 'Suspended');
-      else if (status === 'at_risk') filtered = filtered.filter((s) => (s.learningScore || 80) < 65);
-      else if (status === 'high_performers') filtered = filtered.filter((s) => (s.learningScore || 80) >= 90);
+      else if (status === 'at_risk') filtered = filtered.filter((s) => s.hasLearningScore && (s.learningScore || 0) < 65);
+      else if (status === 'high_performers') filtered = filtered.filter((s) => s.hasLearningScore && (s.learningScore || 0) >= 90);
     }
 
     if (search.trim()) {
@@ -1037,8 +1002,8 @@ class StudentService {
       `"${s.phone || 'N/A'}"`,
       `"${s.provider || 'password'}"`,
       `"${s.currentCourse || 'N/A'}"`,
-      `"${s.learningScore || 80}%"`,
-      `"${s.courses || s.courseCount || 1}"`,
+      s.hasLearningScore ? `"${s.learningScore || 0}%"` : '""',
+      `"${s.courses || s.courseCount || 0}"`,
       `"${s.completedCourses || 0}"`,
       `"${s.status}"`,
       `"${s.joined || s.joinedAt || 'N/A'}"`,

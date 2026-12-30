@@ -29,6 +29,9 @@ import {
 } from '@/services/internshipService';
 
 import { TodayActivity } from '@/components/admin/students/TodayActivity';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import { paymentService } from '@/services/paymentService';
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -40,13 +43,16 @@ export const AdminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [busyAppId, setBusyAppId] = useState<string | null>(null);
   const [visitorsModalOpen, setVisitorsModalOpen] = useState(false);
+  const [enrollmentsCount, setEnrollmentsCount] = useState(0);
+  const [verifiedRevenue, setVerifiedRevenue] = useState(0);
+  const [liveError, setLiveError] = useState('');
 
   const loadWorkspaceData = async () => {
     setLoading(true);
     try {
       const [intRes, appRes] = await Promise.all([
-        internshipService.adminGetInternships({ size: 50 }).catch(() => ({ content: [] })),
-        internshipService.adminGetApplications({ size: 50 }).catch(() => ({ content: [] })),
+        internshipService.adminGetInternships({ size: 1000 }).catch(() => ({ content: [] })),
+        internshipService.adminGetApplications({ size: 1000 }).catch(() => ({ content: [] })),
       ]);
       setInternships(intRes.content || []);
       setApplications(appRes.content || []);
@@ -56,16 +62,41 @@ export const AdminDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    const unsubStudents = studentService.subscribeToStudents((list) => {
-      setStudents(list || []);
-    });
+    // Every ERP/CRM number below is live Firestore data, not demo data:
+    // students (profiles), enrollments, verified payments. Internship and
+    // application lists reload the moment their Firestore collections change.
+    const unsubStudents = studentService.subscribeToStudents(
+      (list) => setStudents(list || []),
+      (err) => setLiveError(err.message)
+    );
+    const unsubs: Array<() => void> = [unsubStudents];
+    if (db) {
+      unsubs.push(
+        onSnapshot(collection(db, 'enrollments'),
+          (snap) => setEnrollmentsCount(snap.size),
+          (err) => setLiveError(err.message)),
+        onSnapshot(collection(db, 'internship_applications'),
+          () => { void loadWorkspaceData(); },
+          () => {}),
+        onSnapshot(collection(db, 'internships'),
+          () => { void loadWorkspaceData(); },
+          () => {})
+      );
+    }
+    unsubs.push(
+      paymentService.subscribeToTransactions(
+        (list) => setVerifiedRevenue(list.reduce((s, tx) => s + (Number(tx.amount) || 0), 0)),
+        (err) => setLiveError(err.message)
+      )
+    );
     void loadWorkspaceData();
     void refreshCourses?.();
-    return () => unsubStudents();
+    return () => unsubs.forEach((u) => u());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshCourses]);
 
   const publishedCoursesCount = useMemo(
-    () => courses.filter((c) => c.status === 'Published').length,
+    () => courses.filter((c) => String(c.status || '').toLowerCase() === 'published').length,
     [courses]
   );
 
@@ -97,7 +128,7 @@ export const AdminDashboard: React.FC = () => {
   const handleToggleCourse = async (id: string | number) => {
     try {
       await toggleCourseStatus(id);
-      toast.success('Course visibility updated and synced to Supabase.');
+      toast.success('Course visibility updated.');
     } catch {
       toast.error('Could not update course status.');
     }
@@ -124,7 +155,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleRefreshAll = async () => {
-    toast.info('Syncing latest data from Supabase...');
+    toast.info('Syncing latest live data...');
     await Promise.all([refreshCourses?.(), loadWorkspaceData()]);
   };
 
@@ -159,7 +190,7 @@ export const AdminDashboard: React.FC = () => {
             Admin Dashboard
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Manage courses, internships, student applications, and platform records synced to Supabase.
+            Live ERP/CRM: courses, internships, applications, students, enrollments and verified revenue from Firestore in real time.
           </p>
         </div>
 
@@ -198,7 +229,7 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* 4 Flat Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <Link
           to="/admin/courses"
           className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
@@ -254,7 +285,36 @@ export const AdminDashboard: React.FC = () => {
             Active registered learners
           </div>
         </Link>
+
+        <Link
+          to="/admin/enrollments"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Enrollments (live)</span>
+            <GraduationCap className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+          </div>
+          <div className="text-2xl font-bold text-slate-900 dark:text-white">{enrollmentsCount}</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Real Firestore enrollments</div>
+        </Link>
+
+        <Link
+          to="/admin/transactions"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Verified Revenue (live)</span>
+            <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <div className="text-2xl font-bold text-slate-900 dark:text-white">₹{verifiedRevenue.toLocaleString('en-IN')}</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Server-verified payments only</div>
+        </Link>
       </div>
+      {liveError && (
+        <div className="p-4 rounded-xl bg-rose-500/10 text-rose-600 text-sm">
+          Live data error: {liveError}
+        </div>
+      )}
 
       {/* Recommended for you (guest/popular fallback — same section and
           reason lines as the student dashboard) */}

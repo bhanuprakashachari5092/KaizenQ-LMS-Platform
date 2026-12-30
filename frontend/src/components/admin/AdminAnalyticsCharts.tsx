@@ -4,6 +4,8 @@ import { Activity, ArrowUpRight, Eye, Globe, TrendingUp, Users, X } from 'lucide
 import type { CourseItem } from '@/contexts/CourseContext';
 import type { InternshipApplication } from '@/services/internshipService';
 import { analyticsService, type SiteVisitorStats } from '@/services/analyticsService';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
 
 const EMPTY_STATS: SiteVisitorStats = {
   dailyTrend: [
@@ -41,25 +43,32 @@ export const AdminDashboardCharts: React.FC<AdminDashboardChartsProps> = ({
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [visitorStats, setVisitorStats] = useState<SiteVisitorStats>(EMPTY_STATS);
 
+  useEffect(() => analyticsService.subscribeLast7DaysStats(setVisitorStats), []);
+
+  // Real enrollments (live Firestore), never the catalogue's static
+  // student-count field.
+  const [enrollmentCounts, setEnrollmentCounts] = useState<Record<string, number>>({});
   useEffect(() => {
-    let active = true;
-    analyticsService.getLast7DaysStats().then((stats) => {
-      if (active) setVisitorStats(stats);
-    });
-    return () => {
-      active = false;
-    };
+    if (!db) return;
+    return onSnapshot(collection(db, 'enrollments'), (snap) => {
+      const counts: Record<string, number> = {};
+      snap.docs.forEach((d) => {
+        const e = d.data() as any;
+        const key = String(e.course_title || e.courseTitle || e.course_slug || e.course_id || e.courseId || 'Unknown course');
+        counts[key] = (counts[key] || 0) + 1;
+      });
+      setEnrollmentCounts(counts);
+    }, () => setEnrollmentCounts({}));
   }, []);
 
-  const topCoursesByStudents = useMemo(() => {
-    return [...courses]
-      .map((c) => ({
-        title: c.title,
-        students: parseInt(String(c.students || '0').replace(/,/g, ''), 10) || 0,
-      }))
-      .sort((a, b) => b.students - a.students)
-      .slice(0, 6);
-  }, [courses]);
+  const topCoursesByStudents = useMemo(
+    () =>
+      Object.entries(enrollmentCounts)
+        .map(([title, students]) => ({ title, students }))
+        .sort((a, b) => b.students - a.students)
+        .slice(0, 6),
+    [enrollmentCounts]
+  );
 
   const maxCourseStudents = useMemo(
     () => Math.max(10, ...topCoursesByStudents.map((c) => c.students)),
@@ -330,19 +339,11 @@ export const SiteVisitorsModal: React.FC<SiteVisitorsModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    let active = true;
     setLoading(true);
-    analyticsService
-      .getLast7DaysStats()
-      .then((res) => {
-        if (active) setStats(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    return analyticsService.subscribeLast7DaysStats((res) => {
+      setStats(res);
+      setLoading(false);
+    });
   }, [isOpen]);
 
   useEffect(() => {

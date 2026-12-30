@@ -131,34 +131,20 @@ export class UserService {
   /**
    * Subscribe to Real-Time Firestore Users Collection
    */
-  public subscribeToUsers(callback: (users: UserProfile[], stats: UserStatistics) => void): () => void {
-    const handleUpdate = () => {
-      const localData = this.getLocalUsers();
-      callback(localData, this.calculateStatistics(localData));
-    };
-
-    handleUpdate();
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('shaivika_student_updated', handleUpdate);
-      window.addEventListener('shaivika_admin_users_updated', handleUpdate);
-      window.addEventListener('storage', handleUpdate);
-    }
-
+  public subscribeToUsers(
+    callback: (users: UserProfile[], stats: UserStatistics) => void,
+    onError?: (error: Error) => void
+  ): () => void {
     if (!db) {
-      return () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('shaivika_student_updated', handleUpdate);
-          window.removeEventListener('shaivika_admin_users_updated', handleUpdate);
-          window.removeEventListener('storage', handleUpdate);
-        }
-      };
+      callback([], this.calculateStatistics([]));
+      return () => {};
     }
-
-    const unsubscribe = onSnapshot(
+    // Real-time truth: only the live Firestore `profiles` snapshot.
+    // Browser cache rows and invented branch/year/skills/verified values
+    // are never shown as real users or statistics.
+    return onSnapshot(
       collection(db, 'profiles'),
       (snap) => {
-        if (snap.empty) return;
         const remoteUsers: UserProfile[] = snap.docs.map((d) => {
           const row = d.data() as any;
           const email = (row.email || '').toLowerCase();
@@ -172,32 +158,18 @@ export class UserService {
             role: ((row.role || 'student').toLowerCase()) as UserRole,
             provider: row.githubUsername || row.github_username ? 'github.com' : 'password',
             status: (row.status || 'Active') as UserStatus,
-            branch: row.branch || 'AI & Computer Science',
-            year: row.year || '4th Year',
-            skills: row.skills || ['Python', 'Machine Learning', 'React', 'TypeScript'],
-            createdAt: row.createdAt || row.created_at || new Date().toISOString(),
-            updatedAt: row.updatedAt || row.updated_at || new Date().toISOString(),
-            isVerified: true,
+            branch: row.branch || '',
+            year: row.year || '',
+            skills: Array.isArray(row.skills) ? row.skills : [],
+            createdAt: row.createdAt || row.created_at || '',
+            updatedAt: row.updatedAt || row.updated_at || '',
+            isVerified: Boolean(row.isVerified ?? row.emailVerified ?? false),
           };
         });
-        const localOnly = this.getLocalUsers().filter(
-          (lu) => !remoteUsers.some((ru) => ru.email.toLowerCase() === (lu.email || '').toLowerCase())
-        );
-        const merged = [...remoteUsers, ...localOnly];
-        this.saveLocalUsers(merged);
-        callback(merged, this.calculateStatistics(merged));
+        callback(remoteUsers, this.calculateStatistics(remoteUsers));
       },
-      () => {}
+      (err) => onError?.(err instanceof Error ? err : new Error(String(err)))
     );
-
-    return () => {
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('shaivika_student_updated', handleUpdate);
-        window.removeEventListener('shaivika_admin_users_updated', handleUpdate);
-        window.removeEventListener('storage', handleUpdate);
-      }
-      unsubscribe();
-    };
   }
 
   public async getUser(uid: string): Promise<UserProfile | null> {
@@ -217,9 +189,9 @@ export class UserService {
             role: ((data.role || 'student').toLowerCase()) as UserRole,
             provider: 'password',
             status: (data.status || 'Active') as UserStatus,
-            createdAt: data.createdAt || data.created_at || new Date().toISOString(),
-            updatedAt: data.updatedAt || data.updated_at || new Date().toISOString(),
-            isVerified: true,
+            createdAt: data.createdAt || data.created_at || '',
+            updatedAt: data.updatedAt || data.updated_at || '',
+            isVerified: Boolean(data.isVerified ?? data.emailVerified ?? false),
           };
         }
       } catch {}
