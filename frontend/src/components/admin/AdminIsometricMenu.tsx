@@ -8,6 +8,10 @@ import {
   UserCheck,
   Tag,
   Receipt,
+  GraduationCap,
+  ClipboardList,
+  Users,
+  Upload,
 } from 'lucide-react';
 import { AiInterviewerIcon } from '@/components/common/AiInterviewerIcon';
 
@@ -27,6 +31,13 @@ const DEFAULT_ADMIN_ITEMS: AdminIsoNavItem[] = [
   { name: 'AI Interviewer', href: '/admin/ai-interviewer', icon: AiInterviewerIcon },
   { name: 'Coupons', href: '/admin/coupons', icon: Tag },
   { name: 'Transactions', href: '/admin/transactions', icon: Receipt },
+  { name: 'Enrollments', href: '/admin/enrollments', icon: GraduationCap },
+  { name: 'Assessments', href: '/admin/assessments', icon: ClipboardList },
+  { name: 'AI Tutor Usage', href: '/admin/tutor-usage', icon: ClipboardList },
+  { name: 'Users', href: '/admin/users', icon: Users },
+  { name: 'Cohorts', href: '/admin/cohorts', icon: Users },
+  { name: 'Text Courses', href: '/admin/text-courses', icon: FileText },
+  { name: 'Bulk Import', href: '/admin/courses/bulk-import', icon: Upload },
 ];
 
 interface AdminIsometricMenuProps {

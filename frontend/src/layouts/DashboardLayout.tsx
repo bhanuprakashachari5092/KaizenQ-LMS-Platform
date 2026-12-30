@@ -27,7 +27,7 @@ import {
   Globe,
   Tag,
   Briefcase,
-  Receipt, ClipboardList } from 'lucide-react';
+  Receipt, ClipboardList, Users, Upload } from 'lucide-react';
 import { AiInterviewerIcon } from '@/components/common/AiInterviewerIcon';
 import { toast } from 'sonner';
 import { BrandLogo } from '@/components/common/BrandLogo';
@@ -211,6 +211,10 @@ export const DashboardLayout: React.FC = () => {
         { name: 'AI Interviewer', href: '/admin/ai-interviewer', icon: AiInterviewerIcon },
         { name: 'Coupons', href: '/admin/coupons', icon: Tag },
         { name: 'Transactions', href: '/admin/transactions', icon: Receipt },
+        { name: 'Users', href: '/admin/users', icon: Users },
+        { name: 'Cohorts', href: '/admin/cohorts', icon: Users },
+        { name: 'Text Courses', href: '/admin/text-courses', icon: FileText },
+        { name: 'Bulk Import', href: '/admin/courses/bulk-import', icon: Upload },
       ],
     },
   ];
