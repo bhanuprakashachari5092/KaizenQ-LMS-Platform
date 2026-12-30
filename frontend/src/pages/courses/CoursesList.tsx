@@ -15,6 +15,7 @@ import { SEOHead } from '../../components/seo/SEOHead';
 import { Button } from '@/components/ui/Button';
 import { CourseCard, CourseCardSkeleton } from '@/components/courses/CourseCard';
 import { sortByPopularity } from '@/components/courses/popularCourses';
+import { courseMatchesQuery } from '../../services/courseSearch';
 
 const CheckoutModal = React.lazy(() =>
   import('../../components/courses/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
@@ -27,7 +28,7 @@ export const CoursesList: React.FC = () => {
   const [contextLoading, setContextLoading] = useState(true);
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const activeUserId = user?.uid || 'default_student';
 
   const [activeTab, setActiveTab] = useState<CourseTab>('all');
@@ -153,16 +154,9 @@ export const CoursesList: React.FC = () => {
     }
 
     if (searchQuery.trim()) {
-      // Token search: every word must match somewhere, so "python oops"
-      // and "react hooks" find courses instead of needing the exact phrase.
-      const terms = searchQuery.toLowerCase().trim().split(/\s+/);
-      list = list.filter((c) => {
-        const haystack = [
-          c.title, c.shortDescription, c.description, c.category,
-          ...(c.skills || []), ...(c.tags || []),
-        ].filter(Boolean).join(' ').toLowerCase();
-        return terms.every((term) => haystack.includes(term));
-      });
+      // Token search with typo tolerance: "python oops", "pythn" and
+      // "genrative ai" find courses instead of returning nothing.
+      list = list.filter((c) => courseMatchesQuery(c, searchQuery));
     }
 
     if (sortBy === 'price-asc') {
@@ -296,7 +290,16 @@ export const CoursesList: React.FC = () => {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                // Keep ?q= in the URL so search is shareable/back-safe.
+                setSearchParams((prev) => {
+                  const next = new URLSearchParams(prev);
+                  if (e.target.value.trim()) next.set('q', e.target.value);
+                  else next.delete('q');
+                  return next;
+                }, { replace: true });
+              }}
               placeholder="Search courses..."
               className="w-full h-9 pl-9 pr-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:border-indigo-500"
             />

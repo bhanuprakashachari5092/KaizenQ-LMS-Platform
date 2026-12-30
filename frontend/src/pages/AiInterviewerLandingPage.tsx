@@ -34,7 +34,7 @@ const FEATURES = [
   {
     icon: ShieldCheck,
     title: 'Private and lightweight',
-    text: 'Your resume, camera and voice stay in your browser. Nothing is recorded or uploaded, and no heavy server is used during the interview.',
+    text: 'Your resume and camera stay in your browser and are not recorded. Voice typing uses your browser speech service, and spoken replies may use our voice server with question text only.',
   },
 ];
 
@@ -53,7 +53,7 @@ const FAQS = [
   },
   {
     q: 'Is my resume uploaded to a server?',
-    a: 'No. Resume parsing, camera, voice and scoring run locally in your browser. Your resume and video are not recorded or uploaded.',
+    a: 'No. Resume parsing, camera and scoring run locally in your browser; your resume and video are not recorded or uploaded. Voice typing uses your browser speech service, and chat/question text may go to our AI/voice server for replies.',
   },
   {
     q: 'Who can use the KaizenQ AI Interviewer?',

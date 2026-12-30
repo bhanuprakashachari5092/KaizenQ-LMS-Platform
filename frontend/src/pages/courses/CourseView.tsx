@@ -309,6 +309,15 @@ export const CourseView: React.FC = () => {
   const effectiveCourse = dynamicCourse || directCourse;
   // Authoritative validation: course resolved by CourseContext or direct query
   const isValidCourse = Boolean(effectiveCourse);
+  useEffect(() => {
+    // Soft-404 guard for unknown course slugs (SPA serves 200).
+    if (courses.length > 0 && !isValidCourse) {
+      document.title = 'Course Not Found | KaizenQ';
+      let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+      if (!meta) { meta = document.createElement('meta'); meta.name = 'robots'; document.head.appendChild(meta); }
+      meta.content = 'noindex, nofollow';
+    }
+  }, [courses.length, isValidCourse]);
 
   const targetCourseId = String(effectiveCourse?.id || '');
   const coursePrice = typeof (effectiveCourse as any)?.price === 'number' ? (effectiveCourse as any).price : 0;

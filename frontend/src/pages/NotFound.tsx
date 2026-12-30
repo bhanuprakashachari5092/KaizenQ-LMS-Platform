@@ -1,9 +1,18 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Compass, ArrowLeft, Home, BookOpen, Briefcase, LayoutDashboard } from 'lucide-react';
 
 export const NotFound: React.FC = () => {
   const navigate = useNavigate();
+  useEffect(() => {
+    // Soft-404 guard: SPA fallback serves 200, so tell crawlers noindex.
+    document.title = 'Page Not Found | KaizenQ';
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (!meta) { meta = document.createElement('meta'); meta.name = 'robots'; document.head.appendChild(meta); }
+    const prev = meta.content;
+    meta.content = 'noindex, nofollow';
+    return () => { meta!.content = prev; };
+  }, []);
 
   return (
     <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">

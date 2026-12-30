@@ -94,7 +94,7 @@ export function isGeneralChat(raw: string): boolean {
   const text = ` ${(raw || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
   const words = text.trim().split(' ').filter(Boolean);
   if (!words.length || words.length > 12) return false;
-  return / (what is your name|who are you|tell me about yourself|do you|can we|are you|i like|i love|nice|good|great|wow|hmm|really|is it|will you|please wait|one second|just a second) /.test(text);
+  return / (what is your name|who are you|tell me about yourself|do you|can we|are you|i like|i love|will you|please wait|one second|just a second) /.test(text);
 }
 
 let llmConfiguredCache: boolean | null = null;

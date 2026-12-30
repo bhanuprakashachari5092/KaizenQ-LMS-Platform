@@ -318,7 +318,7 @@ def _firestore_cache_get(key: str) -> dict[str, Any] | None:
         return None
     started = time.monotonic()
     try:
-        snap = db.collection("tutorCache").document(key).get()
+        snap = db.collection("tutorCache").document(key).get(timeout=2)  # never hang a student on Firestore
         if time.monotonic() - started > _FS_SLOW_S:
             _trip_firestore_breaker()  # slow Firestore must not queue students
         if not snap.exists:

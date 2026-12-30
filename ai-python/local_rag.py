@@ -88,7 +88,7 @@ def local_rag_stats() -> dict[str, Any]:
 # Optional tutor name: "hello Ananya", "hello Ananya, ela unnav?" and
 # "Ananya hello" are greetings, not lesson searches (2026-12-30 audit:
 # that exact Telugish greeting retrieved a C string lesson).
-_GREETING = re.compile(r"^((hi|hello|hey|namaste|good (morning|afternoon|evening))[\s,]+)?(ananya[\s,]+)?(hi|hello|hey|namaste|good (morning|afternoon|evening)|bagunnava|bagunnara|ela unnav\w*|how are you|thinnava|tinnava|ananya)[\s!?.]*$", re.I)
+_GREETING = re.compile(r"^((hi|hello|hey|namaste|namaskaram|good (morning|afternoon|evening))[\s,]+)?((ananya|tutor|kaizenq|sir|madam|teacher)[\s,]+)?(hi|hello|hey|namaste|namaskaram|good (morning|afternoon|evening)|bagunnava|bagunnara|ela unnav\w*|how are you|thinnava|tinnava|ananya|tutor|kaizenq)[\s!?.]*$", re.I)
 _LIVE_DATA = re.compile(r"\b(today|live|latest|current)\b.*\b(score|news|weather|price|match|stock)\b|\b(score|news|weather|price)\b.*\b(today|live|now)\b", re.I)
 _FOLLOWUP = re.compile(r"^(explain (more|simply|again)|more|why|how|example|give (an )?example|in simple words|artham kaledu|cheppu|continue)[\s!?.]*$", re.I)
 
@@ -98,7 +98,7 @@ def _human_reply(question: str, language_style: str) -> dict | None:
     today" retrieved a statistics lesson (live audit 2026-12-29)."""
     q = question.strip()
     if _GREETING.match(q):
-        telugu = language_style in ("simple_telugu_mix", "te") or re.search(r"bagun|ela unnav|thinnava|tinnava", q, re.I)
+        telugu = language_style in ("simple_telugu_mix", "te", "telugish", "telugu") or re.search(r"bagun|ela unnav|thinnava|tinnava|namaskaram", q, re.I)
         ans = ("Nenu bagunnanu, thank you for asking. Meeru ela unnaru? "
                "Eeroju em nerchukundam? Oka topic cheppandi, simple ga explain chestanu."
                if telugu else

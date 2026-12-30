@@ -49,24 +49,24 @@ export const ROLES: { id: InterviewRole; label: string }[] = [
 
 // ── Skill vocabulary for resume extraction ──────────────────────────────────
 const SKILL_ALIASES: Record<string, string[]> = {
-  Python: ['python'], Java: ['java'], JavaScript: ['javascript', 'js'],
+  Python: ['python'], Java: ['java'], JavaScript: ['javascript'],
   TypeScript: ['typescript'], React: ['react', 'reactjs', 'react.js'],
-  'Node.js': ['node.js', 'nodejs', 'node'], SQL: ['sql', 'mysql', 'postgresql', 'postgres'],
+  'Node.js': ['node.js', 'nodejs'], SQL: ['sql', 'mysql', 'postgresql', 'postgres'],
   MongoDB: ['mongodb', 'mongo'], Firebase: ['firebase'], Git: ['git', 'github'],
-  HTML: ['html'], CSS: ['css'], 'REST API': ['rest api', 'restful', 'api'],
-  'Machine Learning': ['machine learning', 'ml'], 'Deep Learning': ['deep learning'],
+  HTML: ['html'], CSS: ['css'], 'REST API': ['rest api', 'restful api', 'restful'],
+  'Machine Learning': ['machine learning'], 'Deep Learning': ['deep learning'],
   'Generative AI': ['generative ai', 'genai', 'gen ai'], LLM: ['llm', 'large language model'],
   RAG: ['rag', 'retrieval augmented'], Pandas: ['pandas'], NumPy: ['numpy'],
-  'Spring Boot': ['spring boot', 'spring'], Docker: ['docker'], AWS: ['aws', 'amazon web services'],
+  'Spring Boot': ['spring boot'], Docker: ['docker'], AWS: ['aws', 'amazon web services'],
   'Data Structures': ['data structures', 'dsa'], OOP: ['oops', 'oop', 'object oriented'],
   DBMS: ['dbms', 'database management'], Excel: ['excel'], 'Power BI': ['power bi'],
   TensorFlow: ['tensorflow'], PyTorch: ['pytorch'], 'scikit-learn': ['scikit-learn', 'sklearn'],
-  Express: ['express'], Angular: ['angular'], Vue: ['vue'], Flutter: ['flutter'],
+  Express: ['express.js', 'expressjs'], Angular: ['angular'], Vue: ['vue'], Flutter: ['flutter'],
   Django: ['django'], Flask: ['flask'], FastAPI: ['fastapi'],
   'Agentic AI': ['agentic ai', 'ai agents', 'ai agent'],
   'Prompt Engineering': ['prompt engineering'],
   'Hybrid Search': ['hybrid search', 'bm25', 'tf-idf'],
-  'Next.js': ['next.js', 'nextjs'], Vercel: ['vercel'], Render: ['render'],
+  'Next.js': ['next.js', 'nextjs'], Vercel: ['vercel'], Render: ['render.com'],
   Supabase: ['supabase'], 'Tailwind CSS': ['tailwind css', 'tailwind'],
   Vite: ['vite'], Postman: ['postman'],
 };
@@ -200,7 +200,14 @@ export function extractResumeProfile(text: string): ResumeProfile {
   const skills = Object.entries(SKILL_ALIASES)
     .filter(([, aliases]) => aliases.some((a) => {
       const esc = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`).test(lower);
+      const re = new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, 'g');
+      // Negated mentions ("no experience in Python", "not familiar
+      // with Docker") are not skills.
+      for (const m of lower.matchAll(re)) {
+        const before = lower.slice(Math.max(0, (m.index || 0) - 40), m.index || 0);
+        if (!/\b(no|not|never|without|unfamiliar|no experience|not familiar|learning|beginner in)\b[^.]*$/.test(before)) return true;
+      }
+      return false;
     }))
     .map(([skill]) => skill);
 
@@ -241,9 +248,13 @@ export function extractResumeProfile(text: string): ResumeProfile {
 
 // ── Question bank: simple English, one concept, explain + hint, rubric ─────
 type Q = [topic: string, question: string, explain: string, hint: string, points: [string, string[]][]];
-const q = (source: InterviewQuestion['source'], i: number, [topic, question, explain, hint, points]: Q): InterviewQuestion => ({
+const q = (source: InterviewQuestion['source'], i: number, [topic, question, _explain, _hint, points]: Q): InterviewQuestion => ({
   id: `${source}-${topic.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${i}`,
-  topic, source, question, explain, hint,
+  topic, source, question,
+  // Explain/hint must never leak the answer: bank explain/hint text
+  // contained definitions, so only safe structure guidance is shown.
+  explain: `Answer in your own simple words about ${topic}. Give one real example.`,
+  hint: 'Start with the meaning, then one example, then why it is useful.',
   keyPoints: points.map(([label, keywords]) => ({ label, keywords })),
 });
 
@@ -672,9 +683,20 @@ function editDistance(a: string, b: string): number {
   return dp[a.length][b.length];
 }
 
+const NEGATION_BEFORE = /\b(not|no|never|without|don't|doesn't|isn't|aren't|cannot|can't|won't|is not|does not|do not)\b[^.]*$/;
 function keywordHit(answerLower: string, answerTokens: string[], keyword: string): boolean {
   const kw = keyword.toLowerCase();
-  if (answerLower.includes(kw)) return true;
+  // Negation-aware: "RAG does not search documents" must not score the
+  // retrieval point. Only a non-negated occurrence counts.
+  let idx = answerLower.indexOf(kw);
+  let sawExact = false;
+  while (idx !== -1) {
+    sawExact = true;
+    const before = answerLower.slice(Math.max(0, idx - 40), idx);
+    if (!NEGATION_BEFORE.test(before)) return true;
+    idx = answerLower.indexOf(kw, idx + kw.length);
+  }
+  if (sawExact) return false; // every exact mention was negated
   // Typo tolerance for single words of length >= 5 (edit distance 1,
   // or 2 for long words). Short words must match exactly (in includes()).
   if (!kw.includes(' ') && kw.length >= 5) {
@@ -703,6 +725,10 @@ export function scoreAnswer(question: InterviewQuestion, answer: string): Answer
   if (!offTopic && words >= 3) {
     // Coverage is the score; a small clarity bonus for a developed answer.
     score = coverage * 9 + (words >= 25 ? 1 : words >= 12 ? 0.5 : 0);
+    // Anti keyword-stuffing: a repeated keyword list is not an answer.
+    const uniqueRatio = new Set(tokens).size / Math.max(1, words);
+    const commaList = (trimmed.match(/,/g) || []).length >= 6 && !/[.!?]/.test(trimmed);
+    if ((words >= 12 && uniqueRatio < 0.5) || commaList) score = Math.min(score, 4);
     score = Math.min(10, Math.round(score * 10) / 10);
   }
   const feedback = words < 3
@@ -1041,9 +1067,9 @@ export class AdaptiveEngine {
   }
 
   /** Reward from answer score (0-10) + confidence (answer length). */
-  rewardFor(score: number, answerLength: number): number {
-    const confidence = Math.min(1, answerLength / 240);
-    return (score - 5) / 5 + confidence * 0.2;
+  rewardFor(score: number, _answerLength = 0): number {
+    // Score only: rewarding length teaches padding, not quality.
+    return (score - 5) / 5;
   }
 
   update(state: string, action: DifficultyAction, reward: number): number {

@@ -279,8 +279,8 @@ export const normalizeContextCourse = (c: any): CourseItem => {
     instructor: instructorName,
     role: c.role || (typeof c.instructor === 'object' ? c.instructor?.role : undefined) || 'Senior Technical Instructor',
     avatar: c.avatar || (typeof c.instructor === 'object' ? c.instructor?.avatar : undefined) || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-    rating: typeof c.rating === 'number' ? c.rating : 5.0,
-    reviews: typeof c.ratingCount === 'number' ? c.ratingCount : (typeof c.reviews === 'number' ? c.reviews : 100),
+    rating: typeof c.rating === 'number' && (c.ratingCount ?? c.reviews ?? 0) > 0 ? c.rating : 0, // no invented rating/reviews
+    reviews: typeof c.ratingCount === 'number' ? c.ratingCount : (typeof c.reviews === 'number' ? c.reviews : 0),
     students: String(c.enrollmentCount ?? c.students ?? '0'),
     duration: c.duration || '20 Hours',
     category: c.category || 'General',

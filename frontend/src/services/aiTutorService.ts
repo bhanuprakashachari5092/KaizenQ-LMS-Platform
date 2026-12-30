@@ -45,7 +45,12 @@ export async function collectStudentContext(currentLesson?: string): Promise<Stu
   if (db && uid) {
     try {
       const { collection, query, where, limit, getDocs } = await import('firebase/firestore');
-      const snap = await getDocs(query(collection(db, 'quizAttempts'), where('user_id', '==', uid), limit(20)));
+      // Never let Firestore hang the first tutor question (hello waited
+      // on this with no timeout): local context is enough after 800ms.
+      const snap = await Promise.race([
+        getDocs(query(collection(db, 'quizAttempts'), where('user_id', '==', uid), limit(20))),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('context-timeout')), 800)),
+      ]);
       const rows = snap.docs.map((d) => d.data() as any);
       if (rows.length && !ctx.weak_topics?.length) {
         ctx.weak_topics = [...new Set(rows.filter((a) => a.total && a.score / a.total < 0.6).map((a) => a.moduleTitle || a.courseTitle).filter(Boolean))].slice(0, 6);
@@ -113,11 +118,29 @@ export function warmUpAiTutor(): void {
 
 const _inflight = new Map<string, Promise<any>>();
 
+const GREETING_RE = /^((hi|hello|hey|namaste|namaskaram|good (morning|afternoon|evening))[\s,]+)?((ananya|tutor|kaizenq|sir|madam|teacher)[\s,]+)?(hi|hello|hey|namaste|namaskaram|good (morning|afternoon|evening)|bagunnava|bagunnara|ela unnav\w*|how are you|thinnava|tinnava|ananya|tutor|kaizenq)[\s!?.]*$/i;
+
+/** Instant local greeting: hello must answer in <2s even while the free
+ *  Render backend is asleep/waking or Firestore/token fetch is slow. */
+export function localGreeting(question: string, languageStyle?: string): string | null {
+  const q = (question || '').trim();
+  if (!GREETING_RE.test(q)) return null;
+  const telugu = ['simple_telugu_mix', 'te', 'telugish', 'telugu'].includes(languageStyle || '')
+    || /bagun|ela unnav|thinnava|tinnava|namaskaram/i.test(q);
+  return telugu
+    ? 'Nenu bagunnanu, thank you for asking. Meeru ela unnaru? Eeroju em nerchukundam? Oka topic cheppandi, simple ga explain chestanu.'
+    : 'I am doing well, thank you for asking. How are you? What shall we learn today? Tell me a topic and I will explain it simply.';
+}
+
 export async function askAiTutor(
   payload: TutorPayload,
   onSlow?: () => void,
   signal?: AbortSignal
 ): Promise<{ answer: string; provider: string; sources: TutorSource[]; followups: string[]; cached: boolean; quotaRemaining?: number }> {
+  const greeting = localGreeting(payload.question, payload.language_style);
+  if (greeting) {
+    return { answer: greeting, provider: 'kaizenq-llm-rag-v4', sources: [], followups: [], cached: false };
+  }
   // Dedupe identical in-flight questions (double taps / re-renders).
   const dedupeKey = JSON.stringify([payload.question, payload.course_slug, payload.lesson_title, payload.mode, payload.language_style]);
   const existing = _inflight.get(dedupeKey);
@@ -134,7 +157,10 @@ async function _askAiTutorOnce(
 ): Promise<{ answer: string; provider: string; sources: TutorSource[]; followups: string[]; cached: boolean; quotaRemaining?: number }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   try {
-    const token = await firebaseAuth?.currentUser?.getIdToken();
+    const token = await Promise.race([
+      firebaseAuth?.currentUser?.getIdToken(),
+      new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 800)),
+    ]);
     if (token) headers['Authorization'] = `Bearer ${token}`;
   } catch {}
   const slowTimer = onSlow ? window.setTimeout(onSlow, 4000) : undefined;

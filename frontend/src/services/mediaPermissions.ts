@@ -45,7 +45,15 @@ export async function requestMediaWithFallback(
   let last: unknown = null;
   for (const constraints of constraintAttempts(kind)) {
     try {
-      const stream = await gum(constraints);
+      const pending = gum(constraints);
+      const stream = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => setTimeout(() => {
+          // If the device arrives after the timeout, stop it immediately.
+          pending.then((late) => late.getTracks().forEach((t) => t.stop())).catch(() => undefined);
+          reject(Object.assign(new Error('device timeout'), { name: 'AbortError' }));
+        }, 10000)),
+      ]);
       const tracks = kind === 'video' ? stream.getVideoTracks() : stream.getAudioTracks();
       if (tracks.length) return { stream };
       stream.getTracks().forEach((t) => t.stop());

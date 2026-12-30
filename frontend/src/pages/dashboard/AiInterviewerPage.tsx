@@ -704,6 +704,18 @@ export const AiInterviewerPage: React.FC = () => {
     if (!file) return;
     setFileName(file.name);
     setFileError('');
+    if (file.size > 5 * 1024 * 1024) {
+      setFileError('Resume file is too large (max 5 MB). Please upload a smaller PDF or paste the text below.');
+      return;
+    }
+    if (/\.(docx?|odt|rtf)$/i.test(file.name)) {
+      setFileError('Word files are not supported here. Please save/export your resume as PDF, or paste the text below.');
+      return;
+    }
+    if (!/\.(pdf|txt|md)$/i.test(file.name)) {
+      setFileError('Please upload a PDF or text (.txt/.md) resume, or paste the text below.');
+      return;
+    }
     try {
       const text = file.name.toLowerCase().endsWith('.pdf')
         ? await extractPdfText(file)
@@ -736,8 +748,12 @@ export const AiInterviewerPage: React.FC = () => {
     followUpsDoneRef.current = new Set();
     // ML + RL adaptive engine (contextual bandit). Q-values persist locally.
     let savedQ = {};
-    try { savedQ = JSON.parse(localStorage.getItem('kaizenq_interviewer_qtable') || '{}'); } catch { savedQ = {}; }
-    engineRef.current = new AdaptiveEngine({ seed: Date.now() % 100000, qTable: savedQ });
+    const qKey = `kaizenq_interviewer_qtable_${memoryUserKey}`;
+    try { savedQ = JSON.parse(localStorage.getItem(qKey) || '{}'); } catch { savedQ = {}; }
+    // Deterministic per-user seed: same user + same answers = same path.
+    let seed = 42;
+    for (const ch of memoryUserKey) seed = (seed * 31 + ch.charCodeAt(0)) % 100000;
+    engineRef.current = new AdaptiveEngine({ seed, qTable: savedQ });
     setAdaptiveNote(profile.skills.length ? `Resume skills found: ${profile.skills.join(', ')}. Adaptive engine on: ML scoring + RL question selection.` : 'No resume skills found — role questions only. Adaptive engine on: ML scoring + RL question selection.');
     if (voiceOn && qs[0]) {
       say(
@@ -766,6 +782,7 @@ export const AiInterviewerPage: React.FC = () => {
     // Ananya, never a scored answer.
     const typed = answer.trim();
     if (typed.split(/\s+/).filter(Boolean).length <= 18
+      && scoreAnswer(current, typed).matched.length === 0
       && (detectConversationIntent(typed) || dailyChatReply(typed, {}, 0)
         || isGeneralChat(typed) || looksLikeChat(typed))) {
       setAnswer(''); answerRef.current = '';
@@ -797,8 +814,8 @@ export const AiInterviewerPage: React.FC = () => {
           ...current,
           id: `${current.id}-followup`,
           topic: `${current.topic} (follow-up)`,
-          question: `Good, let me ask one follow-up. Can you also explain: ${missingPoint}?`,
-          explain: `The interviewer wants one more point: ${missingPoint}.`,
+          question: 'Good. Can you add one more point about this, with a simple example?',
+          explain: 'Add one more point in simple words, with one real example.',
           hint: 'Give one simple example.',
           keyPoints: current.keyPoints.filter((k) => result.missing.includes(k.label)),
         };
@@ -811,7 +828,7 @@ export const AiInterviewerPage: React.FC = () => {
         setShowExplain(false);
         autoListenRef.current = voiceOn;
         if (voiceOn) {
-          say(`Thank you, that is helpful. Just to understand a little better — ${missingPoint.toLowerCase()}. Could you explain that with a simple example?`, 'feedback');
+          say('Thank you, that is helpful. Can you add one more point about this, with a simple example?', 'feedback');
         }
         return;
       }
@@ -831,7 +848,7 @@ export const AiInterviewerPage: React.FC = () => {
           const action = engine.chooseAction(state);
           engine.update(state, action, engine.rewardFor(result.score, answer.length));
           try {
-            localStorage.setItem('kaizenq_interviewer_qtable', JSON.stringify(engine.qTable));
+            localStorage.setItem(`kaizenq_interviewer_qtable_${memoryUserKey}`, JSON.stringify(engine.qTable));
           } catch { /* storage optional */ }
           const remaining = engine.orderRemaining(
             questions.slice(index + 1), questionDifficulty(current), action,
@@ -1225,7 +1242,7 @@ export const AiInterviewerPage: React.FC = () => {
                 )}
               </div>
               <p className="mt-2 px-1 text-xs text-slate-500 dark:text-zinc-500">
-                Camera, mic and location stay on your device — nothing is recorded or uploaded.
+                Camera and location stay on your device and are not recorded. Voice typing uses your browser's speech service, and Ananya's spoken replies may use our voice server — only the question/chat text is sent for that, never your video or resume.
               </p>
               <p className="mt-1 px-1 text-xs text-slate-500 dark:text-zinc-500">
                 <b className="text-slate-600 dark:text-zinc-400">Rules:</b> tab switch or camera off pauses the interview with a 4:00 countdown; return in time to continue, else it auto-quits incomplete.
@@ -1246,8 +1263,9 @@ export const AiInterviewerPage: React.FC = () => {
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
                   Ananya learns your language style (Telugish / English), name and
-                  likes while talking, and remembers them on this device only —
-                  nothing is uploaded.
+                  likes while talking, and remembers them on this device only.
+                  Chat text may be sent to our AI server for a reply; your
+                  resume and video are not.
                   {ananyaMemory.chatCount > 0 && (
                     <> Remembered from {ananyaMemory.chatCount} chats
                       {ananyaMemory.languageStyle
@@ -1266,7 +1284,7 @@ export const AiInterviewerPage: React.FC = () => {
                 </p>
               </div>
               <div>
-                <label className={label}>1. Your resume (PDF or text file)</label>
+                <label className={label}>1. Your resume (PDF or text file, max 5 MB — Word/DOCX not supported)</label>
                 <label className="mt-2 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/60 dark:bg-indigo-950/40 dark:text-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-950/60">
                   <Upload size={16} /> {fileName || 'Upload resume'}
                   <input type="file" accept=".pdf,.txt,.md" className="hidden"

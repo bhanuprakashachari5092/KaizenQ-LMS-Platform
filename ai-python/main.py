@@ -251,6 +251,15 @@ def ai_tutor(req: TutorRequest, request: Request) -> dict[str, Any]:
     check_tutor_rate_limit(request)
     # Phase 6: optional Firebase auth (enforce only if TUTOR_REQUIRE_AUTH=true,
     # so signed-out students keep working until the owner flips it on).
+    # Greeting first (unless auth is enforced): verify_token can wait on
+    # Firebase cert fetch, and a hello must never hang behind it.
+    if not require_auth():
+        human = human_reply(req.question, req.language_style)
+        if human:
+            human["mode"] = req.mode
+            human.setdefault("followups", followups_for(req, []))
+            human["cached"] = False
+            return human
     user = verify_token(request)
     if require_auth() and not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,

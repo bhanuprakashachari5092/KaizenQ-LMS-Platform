@@ -228,8 +228,8 @@ export function normalizeCourseData(rawCourse: any): ICourse {
     featured: rawCourse.featured !== undefined ? Boolean(rawCourse.featured) : true,
     tags: Array.isArray(rawCourse.tags) ? rawCourse.tags : ['lms', 'engineering'],
     enrollmentCount: rawCourse.enrollmentCount || 0,
-    rating: rawCourse.rating || 5.0,
-    ratingCount: rawCourse.ratingCount || 10,
+    rating: typeof rawCourse.rating === 'number' && rawCourse.ratingCount > 0 ? rawCourse.rating : 0, // no invented rating
+    ratingCount: typeof rawCourse.ratingCount === 'number' ? rawCourse.ratingCount : 0,
     order: rawCourse.order !== undefined ? Number(rawCourse.order) : 1,
     syllabus: rawCourse.syllabus,
     modules: normalizedModules,
