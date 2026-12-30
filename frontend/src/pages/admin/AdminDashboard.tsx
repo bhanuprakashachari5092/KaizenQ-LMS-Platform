@@ -229,7 +229,7 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* 4 Flat Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
         <Link
           to="/admin/courses"
           className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
@@ -443,7 +443,7 @@ export const AdminDashboard: React.FC = () => {
                         <button
                           disabled={busyAppId === app.id}
                           onClick={() => handleApplicationAction(app, 'SELECTED')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[11px] font-semibold text-white disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-3 py-2.5 min-h-[40px] rounded-md bg-emerald-600 hover:bg-emerald-700 text-[11px] font-semibold text-white disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3 h-3" />
                           Approve
@@ -451,7 +451,7 @@ export const AdminDashboard: React.FC = () => {
                         <button
                           disabled={busyAppId === app.id}
                           onClick={() => handleApplicationAction(app, 'REJECTED')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-3 py-2.5 min-h-[40px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 disabled:opacity-50"
                         >
                           <XCircle className="w-3 h-3" />
                           Reject

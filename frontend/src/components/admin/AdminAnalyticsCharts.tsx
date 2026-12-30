@@ -101,7 +101,7 @@ export const AdminDashboardCharts: React.FC<AdminDashboardChartsProps> = ({
     });
   }, [courses]);
 
-  const trend = visitorStats.dailyTrend;
+  const trend = visitorStats.dailyTrend?.length ? visitorStats.dailyTrend : EMPTY_STATS.dailyTrend;
   const maxVisitors = Math.max(1, ...trend.map((d) => d.visitors));
   const chartW = 520;
   const chartH = 170;
@@ -139,7 +139,7 @@ export const AdminDashboardCharts: React.FC<AdminDashboardChartsProps> = ({
               <button
                 type="button"
                 onClick={() => setChartView('visitors')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                className={`px-3 py-2 min-h-[36px] rounded-md cursor-pointer transition-colors ${
                   chartView === 'visitors'
                     ? 'bg-[#0284c7] text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'

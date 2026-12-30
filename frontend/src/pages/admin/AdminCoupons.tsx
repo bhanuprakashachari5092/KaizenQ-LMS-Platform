@@ -485,7 +485,7 @@ export const AdminCoupons: React.FC = () => {
             <button
               type="button"
               onClick={() => setStatusFilter('all')}
-              className={`px-3 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 min-h-[40px] rounded-lg font-bold transition-colors cursor-pointer ${
                 statusFilter === 'all'
                   ? 'bg-[#0284c7] text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -496,7 +496,7 @@ export const AdminCoupons: React.FC = () => {
             <button
               type="button"
               onClick={() => setStatusFilter('active')}
-              className={`px-3 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 min-h-[40px] rounded-lg font-bold transition-colors cursor-pointer ${
                 statusFilter === 'active'
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -507,7 +507,7 @@ export const AdminCoupons: React.FC = () => {
             <button
               type="button"
               onClick={() => setStatusFilter('inactive')}
-              className={`px-3 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 min-h-[40px] rounded-lg font-bold transition-colors cursor-pointer ${
                 statusFilter === 'inactive'
                   ? 'bg-slate-700 text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -548,7 +548,7 @@ export const AdminCoupons: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[780px] text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   <th className="py-3.5 pr-4">Coupon Code</th>

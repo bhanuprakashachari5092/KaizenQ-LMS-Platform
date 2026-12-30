@@ -160,7 +160,7 @@ export const AdminEnrollments: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {card('Total Enrollments', rows.length)}
         {card('Unique Students', uniqueStudents)}
         {card('Paid Enrollments', paidCount)}
@@ -184,7 +184,7 @@ export const AdminEnrollments: React.FC = () => {
             <button
               key={value}
               onClick={() => setRiskFilter(value)}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer border ${riskFilter === value
+              className={`px-3.5 py-2.5 min-h-[40px] rounded-full text-xs font-bold cursor-pointer border ${riskFilter === value
                 ? 'bg-indigo-600 text-white border-indigo-600'
                 : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'}`}
             >
@@ -198,7 +198,7 @@ export const AdminEnrollments: React.FC = () => {
           <p className="text-sm text-slate-400">No enrollments match. When a student enrolls in a course, they will appear here automatically.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[1080px]">
+            <table className="w-full text-sm min-w-[760px] lg:min-w-[1080px]">
               <thead>
                 <tr className="text-left text-slate-400 text-xs uppercase">
                   <th className="py-2 pr-3">Student</th><th className="pr-3">Course</th><th className="pr-3">Date</th>

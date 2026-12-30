@@ -820,7 +820,7 @@ export const AdminContentManagement: React.FC = () => {
   const currentReadTime = calculateEstimatedReadMinutes(selectedLesson?.readingContent);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] max-w-[1700px] mx-auto p-3 sm:p-5 space-y-4">
+    <div className="flex flex-col h-auto lg:h-[calc(100dvh-4rem)] max-w-[1700px] mx-auto p-0 sm:p-2 space-y-4">
 
       {/* 1. TOP HEADER & COURSE SELECTOR BAR */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xs backdrop-blur-md">

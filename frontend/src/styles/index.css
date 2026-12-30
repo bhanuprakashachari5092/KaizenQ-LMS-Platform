@@ -2573,9 +2573,9 @@ html.dark .kq-dock-more {
 /* Admin Rotary Knob Selector Menu (GPU-accelerated, lag-free) */
 .kq-rotary-dock {
   position: fixed;
-  bottom: 1.5rem;
-  right: 1.5rem;
-  z-index: 60;
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  right: 1rem;
+  z-index: 40;
   pointer-events: none;
   display: flex;
   align-items: center;
@@ -2601,7 +2601,7 @@ html.dark .kq-dock-more {
 }
 
 .kq-rotary-selector {
-  --radius: clamp(72px, 10vw, 90px);
+  --radius: clamp(64px, 10vw, 90px);
   --angle: -90deg;
   --angle-offset: 90deg;
   --is-active: 0;
@@ -3023,7 +3023,7 @@ html:not(.dark) :where(.text-indigo-300,.text-indigo-400):not([class*="dark:text
 html:not(.dark) :where(.bg-white):not([class*="dark:bg-"]) {
   border-color: #E2E8F0;
 }
-html:not(.dark) :where(input,select,textarea):not([class*="dark:bg-"]) {
+html:not(.dark) :where(input,select,textarea):not([class*="dark:bg-"]):not([class*="bg-slate-9"]):not([class*="bg-slate-800"]):not([class*="bg-zinc-9"]) {
   color: #0F172A;
 }
 html:not(.dark) :where(input,select,textarea)::placeholder { color: #64748B; opacity: 1; }

@@ -582,7 +582,7 @@ export const AdminStudents: React.FC = () => {
       </div>
 
       {/* Top Statistics Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <div className="p-4 rounded-3xl bg-white dark:bg-slate-900 border border-sky-100 dark:border-slate-800 shadow-sm space-y-1">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
             <span className="text-[11px] font-bold uppercase tracking-wider">Total</span>
@@ -706,7 +706,7 @@ export const AdminStudents: React.FC = () => {
           </div>
 
           {/* Granular Filters & Sorting Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-3 border-t border-sky-100 dark:border-slate-800 text-xs font-medium">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 pt-3 border-t border-sky-100 dark:border-slate-800 text-xs font-medium">
             
             {/* Approval Status Filter */}
             <div>
@@ -714,7 +714,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="pending">⏳ Pending Approval</option>
@@ -732,7 +732,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={verificationFilter}
                 onChange={(e) => setVerificationFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden"
               >
                 <option value="ALL">All Accounts</option>
                 <option value="Verified">Verified Only</option>
@@ -746,7 +746,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={branchFilter}
                 onChange={(e) => setBranchFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden"
               >
                 <option value="ALL">All Branches</option>
                 {uniqueBranches.map((b) => (
@@ -761,7 +761,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={yearFilter}
                 onChange={(e) => setYearFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden"
               >
                 <option value="ALL">All Years</option>
                 {uniqueYears.map((y) => (
@@ -776,7 +776,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={dateFilter}
                 onChange={(e) => setDateFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden"
               >
                 <option value="ALL">All Time</option>
                 <option value="today">Today's Registrations</option>
@@ -791,7 +791,7 @@ export const AdminStudents: React.FC = () => {
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-1.5 px-2.5 text-slate-900 dark:text-white focus:outline-hidden font-bold text-sky-700 dark:text-cyan-400"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-slate-800 rounded-xl py-2.5 min-h-[44px] px-2.5 text-base sm:text-sm text-slate-900 dark:text-white focus:outline-hidden font-bold text-sky-700 dark:text-cyan-400"
               >
                 <option value="newest">⚡ Newest Registrations</option>
                 <option value="oldest">⌛ Oldest Registrations</option>
@@ -823,7 +823,7 @@ export const AdminStudents: React.FC = () => {
             <>
               {/* Desktop Data Table */}
               <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs font-medium">
+                <table className="w-full min-w-[860px] text-left border-collapse text-xs font-medium">
                   <thead>
                     <tr className="border-b border-sky-100 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider bg-sky-50/50 dark:bg-slate-950/80">
                       <th className="py-3 px-3 w-10 text-center">

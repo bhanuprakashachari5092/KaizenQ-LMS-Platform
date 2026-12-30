@@ -635,11 +635,11 @@ export const AdminInternships: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-bold">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-bold overflow-x-auto">
         <button
           type="button"
           onClick={() => setActiveTab('applicants')}
-          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-2.5 min-h-[40px] whitespace-nowrap shrink-0 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
             activeTab === 'applicants'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -653,7 +653,7 @@ export const AdminInternships: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('programs')}
-          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-2.5 min-h-[40px] whitespace-nowrap shrink-0 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
             activeTab === 'programs'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -667,7 +667,7 @@ export const AdminInternships: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('analytics')}
-          className={`px-4 py-2 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-2.5 min-h-[40px] whitespace-nowrap shrink-0 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
             activeTab === 'analytics'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -1425,7 +1425,7 @@ export const AdminInternships: React.FC = () => {
           ) : (
             /* ── RECRUITER TABLE VIEW (12 Columns) ── */
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[1120px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     {/* 1. Checkbox */}
@@ -1797,7 +1797,7 @@ export const AdminInternships: React.FC = () => {
 
           {/* ── FLOATING BULK ACTION TOOLBAR (When 1+ selected) ── */}
           {selectedOppIds.length > 0 && (
-            <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3.5 flex-wrap max-w-4xl animate-in slide-in-from-bottom-5 duration-200">
+            <div className="fixed bottom-28 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-2rem)] sm:w-auto bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3.5 flex-wrap max-w-4xl justify-center animate-in slide-in-from-bottom-5 duration-200">
               <div className="flex items-center gap-2 pr-2 border-r border-slate-700 text-xs font-bold whitespace-nowrap">
                 <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs">
                   {selectedOppIds.length}

@@ -152,8 +152,8 @@ export const AdminContentStudio: React.FC = () => {
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
 
   // Panel View States
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
-  const [previewMode, setPreviewMode] = useState<'split' | 'editor' | 'preview'>('split');
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => typeof window === 'undefined' || window.innerWidth >= 1024);
+  const [previewMode, setPreviewMode] = useState<'split' | 'editor' | 'preview'>(() => (typeof window !== 'undefined' && window.innerWidth < 1024 ? 'editor' : 'split'));
   const [isCourseDrawerOpen, setIsCourseDrawerOpen] = useState<boolean>(false);
 
   // Dirty state tracking for unsaved changes guard
@@ -1011,7 +1011,7 @@ export const AdminContentStudio: React.FC = () => {
   const currentLines = countLines(selectedLesson?.readingContent);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden font-sans select-none">
+    <div className="h-dvh w-full flex flex-col bg-slate-950 text-slate-100 overflow-hidden font-sans select-none">
       
       {/* 1. TOP STUDIO NAVIGATION & TOOLBAR (Minimal, ~56px) */}
       <header className="h-14 bg-slate-900/90 border-b border-slate-800 px-4 flex items-center justify-between gap-4 shrink-0 backdrop-blur-md z-20">
@@ -1166,7 +1166,7 @@ export const AdminContentStudio: React.FC = () => {
         {/* ZONE A: COLLAPSIBLE CURRICULUM OUTLINE PANEL (~320px) */}
         <aside
           className={`bg-slate-900 border-r border-slate-800 flex flex-col transition-all duration-300 ease-in-out shrink-0 z-10 ${
-            isSidebarOpen ? 'w-80' : 'w-0 border-r-0'
+            isSidebarOpen ? 'w-[min(20rem,85vw)] absolute inset-y-0 left-0 z-30 shadow-2xl lg:static lg:shadow-none' : 'w-0 border-r-0'
           } overflow-hidden`}
         >
           {/* Outline Panel Header */}
@@ -1593,7 +1593,7 @@ export const AdminContentStudio: React.FC = () => {
                     
                     {/* Left: Raw Monospace Markdown Editor */}
                     {(previewMode === 'split' || previewMode === 'editor') && (
-                      <div className={`${previewMode === 'split' ? 'w-1/2 border-r border-slate-800' : 'w-full'} flex flex-col min-h-0 bg-slate-950`}>
+                      <div className={`${previewMode === 'split' ? 'w-full lg:w-1/2 border-r border-slate-800' : 'w-full'} flex flex-col min-h-0 bg-slate-950`}>
                         <textarea
                           ref={textareaRef}
                           value={selectedLesson.readingContent || ''}
@@ -1607,7 +1607,7 @@ export const AdminContentStudio: React.FC = () => {
 
                     {/* Right: Live Rendered Student Preview (100% WYSIWYG Parity) */}
                     {(previewMode === 'split' || previewMode === 'preview') && (
-                      <div className={`${previewMode === 'split' ? 'w-1/2' : 'w-full'} flex flex-col min-h-0 bg-slate-900/50 overflow-y-auto p-4 sm:p-6 select-text`}>
+                      <div className={`${previewMode === 'split' ? 'hidden lg:flex lg:w-1/2' : 'flex w-full'} flex-col min-h-0 bg-slate-900/50 overflow-y-auto p-4 sm:p-6 select-text`}>
                         <div className="max-w-4xl mx-auto w-full">
                           <StudentLessonRenderer
                             mode="preview"

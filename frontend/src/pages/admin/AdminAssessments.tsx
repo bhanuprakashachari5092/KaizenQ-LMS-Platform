@@ -75,7 +75,7 @@ export const AdminAssessments: React.FC = () => {
         {loading ? <p className="text-sm text-slate-400">Loading…</p> : perCourse.length === 0 ? (
           <p className="text-sm text-slate-400">No tracking data yet. Data appears here as students open courses and attempt topic quizzes.</p>
         ) : (
-          <div className="overflow-x-auto"><table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
             <thead><tr className="text-left text-slate-400 text-xs uppercase"><th className="py-2">Course</th><th>Followers</th><th>Quiz Attempts</th><th>Questions Answered</th></tr></thead>
             <tbody>{perCourse.map(r => (
               <tr key={r.course} className="border-t border-slate-100 dark:border-slate-800"><td className="py-2 font-semibold">{r.course}</td><td>{r.followers}</td><td>{r.attempts}</td><td>{r.answered}</td></tr>
@@ -89,7 +89,7 @@ export const AdminAssessments: React.FC = () => {
         {loading ? <p className="text-sm text-slate-400">Loading…</p> : attempts.length === 0 ? (
           <p className="text-sm text-slate-400">No quiz attempts yet. When a student submits a topic assessment, their name, course, topic, questions answered and score will show here.</p>
         ) : (
-          <div className="overflow-x-auto"><table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
             <thead><tr className="text-left text-slate-400 text-xs uppercase"><th className="py-2">Student</th><th>Course</th><th>Topic</th><th>Answered</th><th>Score</th><th>Date</th></tr></thead>
             <tbody>{attempts.slice(0, 100).map(a => (
               <tr key={a.id} className="border-t border-slate-100 dark:border-slate-800">

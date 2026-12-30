@@ -291,7 +291,7 @@ export const AdminCohorts: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleToggleActive(cohort)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
+                    className={`px-3 py-2 min-h-[36px] rounded-full text-[11px] font-bold cursor-pointer ${
                       cohort.isActive
                         ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                         : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
@@ -324,7 +324,7 @@ export const AdminCohorts: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleCopyInvite(cohort.code)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
+                      className="px-3 py-2.5 min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
                       {copiedCode === cohort.code ? (
                         <Check className="w-3.5 h-3.5 text-emerald-500" />
@@ -337,7 +337,7 @@ export const AdminCohorts: React.FC = () => {
                       type="button"
                       onClick={() => handleExportCsv(cohort)}
                       disabled={used === 0}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                      className="px-3 py-2.5 min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>CSV</span>

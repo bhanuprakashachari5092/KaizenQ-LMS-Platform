@@ -33,7 +33,7 @@ export const UserTable: React.FC<UserTableProps> = ({
   return (
     <div className="space-y-4 font-['Sora']">
       <div className="overflow-x-auto rounded-2xl border border-sky-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900 shadow-sm">
-        <table className="w-full text-left text-xs border-collapse">
+        <table className="w-full min-w-[900px] text-left text-xs border-collapse">
           <thead>
             <tr className="border-b border-sky-100 dark:border-slate-800 bg-sky-50/50 dark:bg-slate-950/80 text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px] tracking-wider">
               <th className="py-3.5 px-4">User</th>

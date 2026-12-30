@@ -136,8 +136,8 @@ export const CourseTable: React.FC<CourseTableProps> = ({
   return (
     <div ref={containerRef}>
       {/* Desktop Table (borderless, no outer container) */}
-      <div className="hidden md:block overflow-visible">
-        <table className="w-full text-left border-collapse">
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full min-w-[760px] text-left border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <th className="py-3 pr-4">Name</th>

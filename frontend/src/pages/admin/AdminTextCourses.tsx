@@ -314,7 +314,7 @@ export const AdminTextCourses: React.FC = () => {
             <button
               type="button"
               onClick={() => handleCopyImageUrl(false)}
-              className="h-7 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="h-10 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               {copiedUrl ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
               <span>Copy URL</span>
@@ -322,7 +322,7 @@ export const AdminTextCourses: React.FC = () => {
             <button
               type="button"
               onClick={() => handleCopyImageUrl(true)}
-              className="h-7 px-2.5 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold cursor-pointer"
+              className="h-10 px-3 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold cursor-pointer"
             >
               Copy ![alt](url)
             </button>
@@ -505,7 +505,7 @@ export const AdminTextCourses: React.FC = () => {
               <select
                 value={activePreviewLesson?.id || ''}
                 onChange={(e) => setPreviewLessonId(e.target.value)}
-                className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium max-w-[260px] truncate"
+                className="h-10 min-w-0 flex-1 sm:flex-none px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs font-medium sm:max-w-[260px] truncate"
               >
                 {flatLessons.map((l) => (
                   <option key={l.id} value={l.id}>
