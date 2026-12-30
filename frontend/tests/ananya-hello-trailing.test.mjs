@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+const { detectConversationIntent, extractTrailingAnanyaChat, conversationReply } =
+  await import('../src/services/ananyaConversation.ts');
+
+// Manoj screenshot Wed 30 Dec 2026: long answer ending "hello Ananya",
+// Ananya silent. Root cause: >9-word intent cap + page answer-length guard.
+const screenshot = 'I am leaving the team and doing some of the back and works better I am reading around 15 members and I am doing some back and works and shot boards and ragging models hello Ananya';
+
+test('long answer ending hello Ananya splits chat from answer', () => {
+  assert.equal(detectConversationIntent(screenshot), null); // old behaviour
+  const split = extractTrailingAnanyaChat(screenshot);
+  assert.ok(split);
+  assert.equal(split.chatText, 'hello ananya');
+  assert.equal(split.intent, 'greeting');
+  assert.match(split.answerText, /ragging models$/);
+  assert.doesNotMatch(split.answerText, /hello Ananya/i);
+  const reply = conversationReply(split.intent, { candidateName: 'Manoj', question: 'What was your main work?' });
+  assert.match(reply, /Hi Manoj, how are you\? I am Ananya/);
+});
+
+test('trailing variants and no false split', () => {
+  assert.equal(extractTrailingAnanyaChat('I built the LMS and the tutor bagunnava ananya')?.chatText, 'bagunnava ananya');
+  assert.equal(extractTrailingAnanyaChat('I led fifteen members in the team thank you ananya')?.intent, 'thanks');
+  assert.equal(extractTrailingAnanyaChat('I built RAG models for students'), null);
+  assert.equal(extractTrailingAnanyaChat('hello ananya')?.answerText, '');
+  // Answer merely mentioning hello mid-sentence is not stolen.
+  assert.equal(extractTrailingAnanyaChat('I said hello ananya is our interviewer name in the demo today'), null);
+});
+
+test('page replies after long answer and preserves it, interim trigger present', () => {
+  const page = read('../src/pages/dashboard/AiInterviewerPage.tsx');
+  assert.match(page, /extractTrailingAnanyaChat\(transcript\)/);
+  assert.match(page, /extractTrailingAnanyaChat\(interim\.trim\(\)\)/);
+  assert.match(page, /appendTranscript\(answerRef\.current, trailing\.answerText\)/);
+  assert.doesNotMatch(page, /\(intent \|\| generalChat\) && answerSoFar/);
+  assert.match(page, /handleConversation\(trailing\.intent, trailing\.chatText\)/);
+});

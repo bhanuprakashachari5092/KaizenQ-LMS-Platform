@@ -140,6 +140,44 @@ export function detectConversationIntent(raw: string): ConversationIntent {
   return null;
 }
 
+
+/**
+ * A candidate often answers at length and THEN calls Ananya in the same
+ * breath: "...I built RAG models hello Ananya". The whole utterance is too
+ * long for detectConversationIntent (>9 words) and must not be stolen from
+ * scoring, but the trailing call to Ananya is conversation and she must
+ * reply. Split it: answerText stays in the answer box, chatText is answered.
+ */
+export function extractTrailingAnanyaChat(raw: string):
+  { answerText: string; chatText: string; intent: ConversationIntent } | null {
+  const text = (raw || '').trim().replace(/\s+/g, ' ');
+  if (!text) return null;
+  const phrases = [
+    'hello ananya how are you', 'hi ananya how are you',
+    'hello ananya bagunnava', 'hi ananya bagunnava',
+    'can you hear me ananya', 'are you listening ananya',
+    'how are you ananya', 'bagunnava ananya', 'ela unnav ananya',
+    'thank you ananya', 'thanks ananya', 'sorry ananya',
+    'repeat ananya', 'explain ananya',
+    'hello ananya', 'hi ananya', 'hey ananya',
+    'namaskaram ananya', 'namaste ananya',
+  ];
+  const lower = text.toLowerCase().replace(/[.!?]+$/, '');
+  for (const phrase of phrases) {
+    if (lower === phrase) return { answerText: '', chatText: phrase, intent: detectConversationIntent(phrase) };
+    if (lower.endsWith(` ${phrase}`)) {
+      const answerText = text.slice(0, text.length - phrase.length).trim().replace(/[,;]+$/, '').trim();
+      // Only split when real answer words precede the call; a short
+      // utterance is already handled by detectConversationIntent.
+      if (answerText.split(/\s+/).filter(Boolean).length >= 3) {
+        return { answerText, chatText: phrase, intent: detectConversationIntent(phrase) };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 export interface ConversationContext {
   question?: string;
   explain?: string;

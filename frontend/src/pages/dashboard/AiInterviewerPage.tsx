@@ -12,6 +12,7 @@ import { stopAzureSpeak, tryAzureSpeak } from '@/services/azureVoice';
 import { requestMediaWithFallback } from '@/services/mediaPermissions';
 import {
   appendTranscript, conversationReply, dailyChatReply, detectConversationIntent,
+  extractTrailingAnanyaChat,
   extractResumeName, extractStatedName, recognitionErrorMessage, resolveCandidateName,
   spokenFirstName,
 } from '@/services/ananyaConversation';
@@ -328,6 +329,8 @@ export const AiInterviewerPage: React.FC = () => {
   const memoryRef = useRef<AnanyaMemory>(emptyMemory());
   const llmConfiguredRef = useRef(false);
   const lastReplyRef = useRef<{ category: string; variant: number }>({ category: '', variant: 0 });
+  const trailingChatTimerRef = useRef<number | null>(null);
+  const lastChatHandledRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const handleConversationRef = useRef<(intent: any, transcript: string) => Promise<void>>(
     async () => undefined);
   React.useEffect(() => {
@@ -781,6 +784,12 @@ export const AiInterviewerPage: React.FC = () => {
     // Typed normal conversation ("bagunnava", "my village...") is chat with
     // Ananya, never a scored answer.
     const typed = answer.trim();
+    const trailingTyped = extractTrailingAnanyaChat(typed);
+    if (trailingTyped) {
+      setAnswer(trailingTyped.answerText); answerRef.current = trailingTyped.answerText;
+      void handleConversationRef.current(trailingTyped.intent, trailingTyped.chatText);
+      return;
+    }
     if (typed.split(/\s+/).filter(Boolean).length <= 18
       && scoreAnswer(current, typed).matched.length === 0
       && (detectConversationIntent(typed) || dailyChatReply(typed, {}, 0)
@@ -1008,7 +1017,33 @@ export const AiInterviewerPage: React.FC = () => {
         const generalChat = !intent && (!!dailyChatReply(chatText, {}, 0)
           || isGeneralChat(chatText) || looksLikeChat(chatText));
         const answerSoFar = answerRef.current.trim();
-        if ((intent || generalChat) && answerSoFar.split(/\s+/).filter(Boolean).length <= 9) {
+        // "...long answer... hello Ananya": split the trailing call to
+        // Ananya from the answer, keep the answer, and reply out loud.
+        const trailing = extractTrailingAnanyaChat(transcript);
+        const nowMs = Date.now();
+        const duplicateChat = lastChatHandledRef.current.text === (trailing?.chatText || chatText)
+          && nowMs - lastChatHandledRef.current.at < 4000;
+        if (trailing && !duplicateChat) {
+          if (trailingChatTimerRef.current) window.clearTimeout(trailingChatTimerRef.current);
+          lastChatHandledRef.current = { text: trailing.chatText, at: nowMs };
+          try { rec.stop(); } catch { /* noop */ }
+          listeningRef.current = false;
+          setListening(false);
+          const kept = appendTranscript(answerRef.current, trailing.answerText);
+          answerRef.current = kept;
+          setAnswer(kept);
+          setHeardText('');
+          void handleConversation(trailing.intent, trailing.chatText);
+          return;
+        }
+        // Explicit commands (hello Ananya / repeat / explain...) always get
+        // a spoken reply, even after a long answer already in the box;
+        // only fuzzy general chat keeps the short-answer guard so real
+        // answers are never stolen from scoring.
+        if ((intent || (generalChat
+          && answerSoFar.split(/\s+/).filter(Boolean).length <= 9)) && !duplicateChat) {
+          if (trailingChatTimerRef.current) window.clearTimeout(trailingChatTimerRef.current);
+          lastChatHandledRef.current = { text: chatText, at: nowMs };
           try { rec.stop(); } catch { /* noop */ }
           listeningRef.current = false;
           setListening(false);
@@ -1023,7 +1058,32 @@ export const AiInterviewerPage: React.FC = () => {
         setAnswer(next);
         setHeardText('');
       }
-      if (interim.trim()) setHeardText(interim.trim());
+      if (interim.trim()) {
+        setHeardText(interim.trim());
+        // Android may keep a long utterance interim for a while; if it ends
+        // with a call to Ananya and nothing more is said for 800ms, answer
+        // her name instead of leaving her silent.
+        const trailingInterim = extractTrailingAnanyaChat(interim.trim());
+        if (trailingChatTimerRef.current) window.clearTimeout(trailingChatTimerRef.current);
+        if (trailingInterim) {
+          const heard = interim.trim();
+          trailingChatTimerRef.current = window.setTimeout(() => {
+            const nowMs = Date.now();
+            if (lastChatHandledRef.current.text === trailingInterim.chatText
+              && nowMs - lastChatHandledRef.current.at < 4000) return;
+            lastChatHandledRef.current = { text: trailingInterim.chatText, at: nowMs };
+            try { rec.stop(); } catch { /* noop */ }
+            listeningRef.current = false;
+            setListening(false);
+            const kept = appendTranscript(answerRef.current, trailingInterim.answerText);
+            answerRef.current = kept;
+            setAnswer(kept);
+            setHeardText('');
+            void handleConversation(trailingInterim.intent, trailingInterim.chatText);
+            void heard;
+          }, 800);
+        }
+      }
     };
     rec.onerror = (e: any) => {
       const { message, fatal } = recognitionErrorMessage(e?.error || '');
