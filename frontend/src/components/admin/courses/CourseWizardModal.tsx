@@ -23,6 +23,7 @@ import { parseTextCourse } from '@/utils/textCourseParser';
 import { SAMPLE_TEXT_COURSE } from '@/data/sampleTextCourse';
 import { TextCourseMarkdown } from '@/components/textCourses/TextCourseMarkdown';
 import { textCourseService, type TextCourseRecord } from '@/services/textCourseService';
+import { getCourseCover } from '@/components/courses/courseCovers';
 
 export type UnifiedCourseSource = 'catalog' | 'text';
 
@@ -273,8 +274,8 @@ export const CourseWizardModal: React.FC<CourseWizardModalProps> = ({
     try {
       const url = await textCourseService.uploadCourseImage(file);
       setLastImageUrl(url);
-      if (!thumbnail.trim()) setThumbnail(url);
-      toast.success('Image uploaded! Copy the URL below.');
+      setThumbnail(url);
+      toast.success('Thumbnail uploaded and set. Save to publish it live.');
     } catch (err: any) {
       toast.error(err?.message || 'Image upload failed.');
     } finally {
@@ -546,6 +547,27 @@ export const CourseWizardModal: React.FC<CourseWizardModalProps> = ({
                     <span>Upload</span>
                   </button>
                 </div>
+                {(() => {
+                  const curated = getCourseCover({ slug: (editingCourse as any)?.slug || editingCourse?.id, title, thumbnail: '' });
+                  const effective = thumbnail.trim() || curated || '';
+                  return effective ? (
+                    <div className="mt-3 space-y-2">
+                      <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700">
+                        <img src={effective} alt="Course thumbnail preview" className="w-full h-40 object-cover" loading="lazy" decoding="async" />
+                        <span className="absolute top-3 left-3 bg-slate-900/80 text-white px-2.5 py-1 rounded-full text-[10px] font-bold">
+                          {thumbnail.trim() ? 'Your uploaded thumbnail' : 'Curated KaizenQ thumbnail'}
+                        </span>
+                      </div>
+                      {thumbnail.trim() && (
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" onClick={() => setThumbnail('')} className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">Remove thumbnail</button>
+                          <button type="button" onClick={() => setThumbnail('')} className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer">Reset to curated</button>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-400 font-medium">PNG, JPG or WebP, max 2MB here. Upload replaces the current thumbnail; remove/reset brings back the curated one. Save to publish live.</p>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             </div>
           )}

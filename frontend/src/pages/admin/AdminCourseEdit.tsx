@@ -9,6 +9,8 @@ import { useCourses } from '@/contexts/CourseContext';
 import type { ModuleItem, TopicItem, LearningUnitItem, LearningUnitType } from '@/contexts/CourseContext';
 import { LoadingSkeleton } from '../../components/courses/LoadingSkeleton';
 import { CloudinaryUploadZone } from '../../components/admin/CloudinaryUploadZone';
+import { ThumbnailEditor } from '../../components/admin/ThumbnailEditor';
+import { getCourseCover } from '../../components/courses/courseCovers';
 import { aiAutofillService } from '@/services/aiAutofillService';
 
 import { normalizeStringList } from '@/components/learning/LessonContentPanel';
@@ -1161,8 +1163,8 @@ export const AdminCourseEdit: React.FC = () => {
         ...courseData,
         ...formValues,
         version: resolvedVersion,
-        thumbnail: thumbnailPreview || formValues.thumbnail || courseData.thumbnail,
-        thumbnailUrl: thumbnailPreview || formValues.thumbnail || courseData.thumbnail,
+        thumbnail: thumbnailPreview || '',
+        thumbnailUrl: thumbnailPreview || '',
         thumbnailPublicId: thumbnailPublicId || undefined,
         coverImage: coverPreview || undefined,
         coverImageUrl: coverPreview || undefined,
@@ -1442,20 +1444,16 @@ export const AdminCourseEdit: React.FC = () => {
                 </h3>
                 <span className="text-[10px] font-mono text-slate-400">16:9 • 1280x720</span>
               </div>
-              <CloudinaryUploadZone
-                currentImageUrl={thumbnailPreview}
+              <ThumbnailEditor
+                currentUrl={thumbnailPreview}
                 currentPublicId={thumbnailPublicId}
+                curatedUrl={getCourseCover({ slug: (courseData as any)?.slug || id, title: (courseData as any)?.title, thumbnail: '' })}
                 folder={`kaizenq/courses/${id || 'course'}/thumbnail`}
-                onUploadSuccess={(res) => {
-                  setThumbnailPreview(res.secureUrl);
-                  setThumbnailPublicId(res.publicId);
-                  setValue('thumbnail', res.secureUrl, { shouldValidate: true });
-                  markDirty();
-                }}
-                onImageRemove={() => {
-                  setThumbnailPreview('');
-                  setThumbnailPublicId('');
-                  setValue('thumbnail', '');
+                label="Course Thumbnail"
+                onChange={(url, publicId) => {
+                  setThumbnailPreview(url);
+                  setThumbnailPublicId(publicId);
+                  setValue('thumbnail', url, { shouldValidate: true });
                   markDirty();
                 }}
               />

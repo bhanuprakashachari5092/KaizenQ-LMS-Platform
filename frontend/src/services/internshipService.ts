@@ -157,6 +157,7 @@ function mapDbToInternship(row: any): Internship {
     mentorTitle: row.mentor_title || row.mentorTitle || 'Senior Principal Engineer',
     status: row.status || (row.active === false ? 'DRAFT' : 'PUBLISHED'),
     thumbnail: row.thumbnail || row.thumbnail_url || row.cover_image || row.coverImage || undefined,
+    thumbnailPublicId: row.thumbnail_public_id || row.thumbnailPublicId || undefined,
     isFeatured: Boolean(row.is_featured ?? row.isFeatured ?? true),
     createdAt: row.created_at || row.createdAt || new Date().toISOString(),
     updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
@@ -191,6 +192,7 @@ function mapInternshipToDb(item: Partial<Internship> & { id: string }): Record<s
     learning_outcomes: toStringArray(item.learningOutcomes),
     status: item.status || 'PUBLISHED',
     thumbnail: item.thumbnail || '',
+    thumbnail_public_id: item.thumbnailPublicId || '',
     is_featured: Boolean(item.isFeatured),
     active: (item.status || 'PUBLISHED') === 'PUBLISHED' || item.status === 'OPEN',
     deadline: item.deadline || null,
@@ -318,6 +320,7 @@ export interface Internship {
   mentorTitle?: string;
   status: 'OPEN' | 'PUBLISHED' | 'CLOSED' | 'DRAFT' | 'ARCHIVED' | string;
   thumbnail?: string;
+  thumbnailPublicId?: string;
   isFeatured: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -1044,6 +1047,8 @@ export const internshipService = {
       responsibilities: payload.responsibilities || '',
       learningOutcomes: payload.learningOutcomes || '',
       status: payload.status || 'PUBLISHED',
+      thumbnail: payload.thumbnail || '',
+      thumbnailPublicId: payload.thumbnailPublicId || '',
       isFeatured: Boolean(payload.isFeatured),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

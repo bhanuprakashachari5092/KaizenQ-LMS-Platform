@@ -30,6 +30,8 @@ import { toast } from 'sonner';
 import { internshipService, type Internship } from '@/services/internshipService';
 import { DEFAULT_CAREER_OPENINGS } from '@/services/careersService';
 import { InternshipCard } from '@/components/careers/InternshipCard';
+import { ThumbnailEditor } from '@/components/admin/ThumbnailEditor';
+import { getInternshipCover } from '@/components/careers/internshipCovers';
 import { SEOHead } from '@/components/seo/SEOHead';
 
 const DOMAIN_OPTIONS = [
@@ -630,6 +632,25 @@ export const AdminInternshipStudio: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* THUMBNAIL: upload / replace / remove / reset to curated */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs p-5 space-y-3">
+            <div>
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm">Internship Thumbnail</h3>
+              <p className="text-[11px] text-slate-400 font-medium">Shown on the internship card. If you do not like it, upload your own, replace it, or reset to the curated KaizenQ thumbnail.</p>
+            </div>
+            <ThumbnailEditor
+              currentUrl={formData.thumbnail || ''}
+              currentPublicId={formData.thumbnailPublicId || ''}
+              curatedUrl={getInternshipCover({ ...formData, thumbnail: '' })}
+              folder={`kaizenq/internships/${id || 'new'}/thumbnail`}
+              label="Internship Thumbnail"
+              onChange={(url, publicId) => {
+                setFormData((prev) => ({ ...prev, thumbnail: url, thumbnailPublicId: publicId }));
+                setIsDirty(true);
+              }}
+            />
           </div>
 
           {/* SECTION B: DURATION, OPENINGS & STIPEND */}
