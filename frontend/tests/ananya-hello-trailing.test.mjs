@@ -38,3 +38,15 @@ test('page replies after long answer and preserves it, interim trigger present',
   assert.doesNotMatch(page, /\(intent \|\| generalChat\) && answerSoFar/);
   assert.match(page, /handleConversation\(trailing\.intent, trailing\.chatText\)/);
 });
+
+test('silence after answer auto-acknowledges and asks next question', () => {
+  const page = read('../src/pages/dashboard/AiInterviewerPage.tsx');
+  assert.match(page, /armSilenceTimer\(\)/);
+  assert.match(page, /words >= 8/);
+  assert.match(page, /submitAnswerRef\.current\(\)/);
+  assert.match(page, /Thank you, I heard your answer/);
+  assert.match(page, /const ackText =/);
+  assert.match(page, /setVoiceNote\(`Ananya: \$\{ackText\}`\)/);
+  // Follow-up branch must not leave submitting stuck true.
+  assert.match(page, /autoListenRef\.current = voiceOn;\n        setSubmitting\(false\);/);
+});

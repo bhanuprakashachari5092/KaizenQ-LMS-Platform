@@ -330,6 +330,8 @@ export const AiInterviewerPage: React.FC = () => {
   const llmConfiguredRef = useRef(false);
   const lastReplyRef = useRef<{ category: string; variant: number }>({ category: '', variant: 0 });
   const trailingChatTimerRef = useRef<number | null>(null);
+  const silenceTimerRef = useRef<number | null>(null);
+  const submitAnswerRef = useRef<() => void>(() => undefined);
   const lastChatHandledRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const handleConversationRef = useRef<(intent: any, transcript: string) => Promise<void>>(
     async () => undefined);
@@ -798,6 +800,7 @@ export const AiInterviewerPage: React.FC = () => {
       void handleConversationRef.current(detectConversationIntent(typed), typed);
       return;
     }
+    if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
     setSubmitting(true);
     autoListenRef.current = false;
     stopSpeaking();
@@ -807,7 +810,8 @@ export const AiInterviewerPage: React.FC = () => {
     setListening(false);
     setHeardText('');
     setAiState('thinking');
-    const result = scoreAnswer(current, answer);
+    const submittedAnswer = answerRef.current || answer;
+    const result = scoreAnswer(current, submittedAnswer);
     // Realistic follow-up: one gentle follow-up when a key point is missing.
     const missingPoint = result.missing[0];
     const canFollowUp = missingPoint
@@ -833,12 +837,13 @@ export const AiInterviewerPage: React.FC = () => {
         ];
         setQuestions(nextQuestions);
         setIndex(index + 1);
-        setAnswer('');
+        setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn;
-        if (voiceOn) {
-          say('Thank you, that is helpful. Can you add one more point about this, with a simple example?', 'feedback');
-        }
+        setSubmitting(false);
+        const followUpText = `Thank you${candidateName ? `, ${candidateName}` : ''}, that is helpful. Can you add one more point about this, with a simple example?`;
+        setVoiceNote(`Ananya: ${followUpText}`);
+        if (voiceOn) say(followUpText, 'feedback');
         return;
       }
       if (index + 1 >= questions.length) {
@@ -855,7 +860,7 @@ export const AiInterviewerPage: React.FC = () => {
           const avg = nextScores.reduce((sum, x) => sum + x.score, 0) / nextScores.length;
           const state = engine.stateFor(current.topic, avg);
           const action = engine.chooseAction(state);
-          engine.update(state, action, engine.rewardFor(result.score, answer.length));
+          engine.update(state, action, engine.rewardFor(result.score, submittedAnswer.length));
           try {
             localStorage.setItem(`kaizenq_interviewer_qtable_${memoryUserKey}`, JSON.stringify(engine.qTable));
           } catch { /* storage optional */ }
@@ -870,18 +875,31 @@ export const AiInterviewerPage: React.FC = () => {
         }
         const next = index + 1;
         setIndex(next);
-        setAnswer('');
+        setAnswer(''); answerRef.current = '';
         setShowExplain(false);
         autoListenRef.current = voiceOn;
-        if (voiceOn) {
-          say(
-            `${result.score >= 7 ? 'That is a clear answer, thank you.' : result.score >= 4 ? 'Thank you, that gives me a good picture.' : 'Thank you. Let us move to the next one.'} ${ordered[next].question}`,
-            'feedback',
-          );
-        }
+        const ackText = `${result.score >= 7 ? `That is a clear answer, thank you${candidateName ? `, ${candidateName}` : ''}.` : result.score >= 4 ? `Thank you${candidateName ? `, ${candidateName}` : ''}, that gives me a good picture.` : `Thank you${candidateName ? `, ${candidateName}` : ''}. Let us move to the next one.`} ${ordered[next].question}`;
+        setVoiceNote(`Ananya: ${ackText}`);
+        if (voiceOn) say(ackText, 'feedback');
       }
       setSubmitting(false);
     }, 900); // brief thinking pause, like a real interviewer
+  };
+
+  submitAnswerRef.current = submitAnswer;
+  // Silence detection: after a real spoken answer, if the candidate stops
+  // talking for 5 seconds Ananya acknowledges out loud and asks the next
+  // question herself — she must never sit calm/silent waiting for a tap.
+  const armSilenceTimer = () => {
+    if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
+    silenceTimerRef.current = window.setTimeout(() => {
+      const words = answerRef.current.trim().split(/\s+/).filter(Boolean).length;
+      if (stageRef.current === 'interview' && listeningRef.current
+        && !speakingRef.current && words >= 8) {
+        setVoiceNote('Ananya: Thank you, I heard your answer.');
+        submitAnswerRef.current();
+      }
+    }, 5000);
   };
 
   // Android Chrome: holding a getUserMedia audio track can make
@@ -903,6 +921,7 @@ export const AiInterviewerPage: React.FC = () => {
   const handleConversation = async (
     intent: ReturnType<typeof detectConversationIntent>, transcript: string,
   ) => {
+    if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
     setHeardText('');
     if (intent === 'explain' || intent === 'dont-understand') setShowExplain(true);
     if (intent === 'slower') { setSpeechRateScale(0.78); rateScaleRef.current = 0.78; }
@@ -1057,9 +1076,11 @@ export const AiInterviewerPage: React.FC = () => {
         answerRef.current = next;
         setAnswer(next);
         setHeardText('');
+        armSilenceTimer();
       }
       if (interim.trim()) {
         setHeardText(interim.trim());
+        armSilenceTimer();
         // Android may keep a long utterance interim for a while; if it ends
         // with a call to Ananya and nothing more is said for 800ms, answer
         // her name instead of leaving her silent.
