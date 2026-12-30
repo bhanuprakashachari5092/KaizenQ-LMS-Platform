@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000" role="img" aria-label="Database &amp; Supabase Data internship — KaizenQ">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f766e"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+  <pattern id="dots" width="34" height="34" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2.4" fill="#fff" opacity="0.15"/></pattern></defs>
+  <rect width="800" height="1000" fill="url(#g)"/><rect width="800" height="1000" fill="url(#dots)"/>
+  <circle cx="720" cy="70" r="210" fill="#fff" opacity="0.10"/><circle cx="60" cy="920" r="190" fill="#000" opacity="0.16"/>
+  <g font-family="Inter, Arial, Helvetica, sans-serif">
+    <rect x="44" y="42" width="48" height="48" rx="14" fill="#fff" opacity="0.18"/><text x="68" y="77" text-anchor="middle" font-size="31" font-weight="800" fill="#fff">K</text>
+    <text x="108" y="76" font-size="28" font-weight="750" fill="#fff">KaizenQ</text>
+    <text x="756" y="76" text-anchor="end" font-size="19" font-weight="800" letter-spacing="2.5" fill="#fff" opacity="0.88">INTERNSHIP</text>
+    <circle cx="400" cy="365" r="178" fill="#fff" opacity="0.10"/><circle cx="400" cy="365" r="150" fill="none" stroke="#fff" stroke-opacity="0.28" stroke-width="2"/>
+    <g stroke="#fff" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"><ellipse cx="400" cy="275" rx="140" ry="48"/><path d="M260 275v180c0 27 63 48 140 48s140-21 140-48V275M260 365c0 27 63 48 140 48s140-21 140-48"/></g>
+    <rect x="330" y="492" width="140" height="46" rx="23" fill="#fff"/><text x="400" y="523" text-anchor="middle" font-size="24" font-weight="850" fill="#0f766e">SQL</text>
+  </g>
+</svg>

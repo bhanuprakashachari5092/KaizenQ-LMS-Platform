@@ -15,6 +15,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type { Internship, InternshipDetail } from '@/services/internshipService';
+import { getInternshipCover } from './internshipCovers';
 
 interface InternshipDetailModalProps {
   internship: InternshipDetail | Internship | null;
@@ -36,6 +37,7 @@ export const InternshipDetailModal: React.FC<InternshipDetailModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col my-auto">
+        <img src={getInternshipCover(internship)} alt={`${internship.title} internship cover`} loading="lazy" decoding="async" className="h-44 w-full object-cover object-[center_38%]" />
         {/* Header */}
         <div className="p-6 sm:p-8 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-4 bg-slate-50/50 dark:bg-slate-850/50">
           <div>

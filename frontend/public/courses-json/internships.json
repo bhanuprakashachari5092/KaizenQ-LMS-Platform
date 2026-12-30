@@ -7,9 +7,15 @@
     "mode": "Remote",
     "duration": "8 Weeks",
     "stipend": "Performance-Based + Certificate",
-    "skills": ["React", "TypeScript", "Tailwind CSS", "Supabase"],
+    "skills": [
+      "React",
+      "TypeScript",
+      "Tailwind CSS",
+      "Supabase"
+    ],
     "courseSlug": "react-js-complete-course",
-    "description": "Build clean, responsive React interfaces integrated with Supabase Auth and REST APIs."
+    "description": "Build clean, responsive React interfaces integrated with Supabase Auth and REST APIs.",
+    "thumbnail": "/assets/internship-covers/intern-fullstack-react.svg"
   },
   {
     "id": "intern-java-backend",
@@ -19,9 +25,15 @@
     "mode": "Remote",
     "duration": "8 Weeks",
     "stipend": "Performance-Based + Certificate",
-    "skills": ["Java 21", "Spring Boot", "REST APIs", "PostgreSQL"],
+    "skills": [
+      "Java 21",
+      "Spring Boot",
+      "REST APIs",
+      "PostgreSQL"
+    ],
     "courseSlug": "java-through-oops",
-    "description": "Design modular REST APIs, payment verification services, and Supabase Postgres integrations."
+    "description": "Design modular REST APIs, payment verification services, and Supabase Postgres integrations.",
+    "thumbnail": "/assets/internship-covers/intern-java-backend.svg"
   },
   {
     "id": "intern-python-ai",
@@ -31,9 +43,15 @@
     "mode": "Remote",
     "duration": "10 Weeks",
     "stipend": "Performance-Based + Certificate",
-    "skills": ["Python", "FastAPI", "LLM Tutoring", "Recommendations"],
+    "skills": [
+      "Python",
+      "FastAPI",
+      "LLM Tutoring",
+      "Recommendations"
+    ],
     "courseSlug": "python-through-oops",
-    "description": "Develop intelligent tutoring assistants, adaptive quiz generators, and course recommendation engines."
+    "description": "Develop intelligent tutoring assistants, adaptive quiz generators, and course recommendation engines.",
+    "thumbnail": "/assets/internship-covers/intern-python-ai.svg"
   },
   {
     "id": "intern-devops-linux",
@@ -43,9 +61,15 @@
     "mode": "Hybrid",
     "duration": "8 Weeks",
     "stipend": "Performance-Based + Certificate",
-    "skills": ["Linux CLI", "Git & GitHub", "Kubernetes", "CI/CD"],
+    "skills": [
+      "Linux CLI",
+      "Git & GitHub",
+      "Kubernetes",
+      "CI/CD"
+    ],
     "courseSlug": "linux-systems-administration-mastery",
-    "description": "Automate deployment pipelines, harden Linux servers, and manage containerized workloads."
+    "description": "Automate deployment pipelines, harden Linux servers, and manage containerized workloads.",
+    "thumbnail": "/assets/internship-covers/intern-devops-linux.svg"
   },
   {
     "id": "intern-database-sql",
@@ -55,9 +79,15 @@
     "mode": "Remote",
     "duration": "6 Weeks",
     "stipend": "Verified Certificate + Mentorship",
-    "skills": ["SQL", "PostgreSQL", "Row-Level Security", "Storage Buckets"],
+    "skills": [
+      "SQL",
+      "PostgreSQL",
+      "Row-Level Security",
+      "Storage Buckets"
+    ],
     "courseSlug": "database-management-system",
-    "description": "Architect relational schemas, write RLS security policies, and organize bucket storage pipelines."
+    "description": "Architect relational schemas, write RLS security policies, and organize bucket storage pipelines.",
+    "thumbnail": "/assets/internship-covers/intern-database-sql.svg"
   },
   {
     "id": "intern-git-opensource",
@@ -67,8 +97,14 @@
     "mode": "Remote",
     "duration": "4 Weeks",
     "stipend": "Verified Certificate + Mentorship",
-    "skills": ["Git CLI", "GitHub Actions", "Code Review", "Documentation"],
+    "skills": [
+      "Git CLI",
+      "GitHub Actions",
+      "Code Review",
+      "Documentation"
+    ],
     "courseSlug": "git-github-mastery",
-    "description": "Lead repository hygiene, automated workflows, pull-request reviews, and release versioning."
+    "description": "Lead repository hygiene, automated workflows, pull-request reviews, and release versioning.",
+    "thumbnail": "/assets/internship-covers/intern-git-opensource.svg"
   }
 ]

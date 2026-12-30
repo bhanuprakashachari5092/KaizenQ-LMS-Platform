@@ -156,6 +156,7 @@ function mapDbToInternship(row: any): Internship {
     mentorName: row.mentor_name || row.mentorName || 'KaizenQ Engineering Mentor',
     mentorTitle: row.mentor_title || row.mentorTitle || 'Senior Principal Engineer',
     status: row.status || (row.active === false ? 'DRAFT' : 'PUBLISHED'),
+    thumbnail: row.thumbnail || row.thumbnail_url || row.cover_image || row.coverImage || undefined,
     isFeatured: Boolean(row.is_featured ?? row.isFeatured ?? true),
     createdAt: row.created_at || row.createdAt || new Date().toISOString(),
     updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
@@ -189,6 +190,7 @@ function mapInternshipToDb(item: Partial<Internship> & { id: string }): Record<s
     responsibilities: toStringArray(item.responsibilities),
     learning_outcomes: toStringArray(item.learningOutcomes),
     status: item.status || 'PUBLISHED',
+    thumbnail: item.thumbnail || '',
     is_featured: Boolean(item.isFeatured),
     active: (item.status || 'PUBLISHED') === 'PUBLISHED' || item.status === 'OPEN',
     deadline: item.deadline || null,
@@ -315,6 +317,7 @@ export interface Internship {
   mentorName?: string;
   mentorTitle?: string;
   status: 'OPEN' | 'PUBLISHED' | 'CLOSED' | 'DRAFT' | 'ARCHIVED' | string;
+  thumbnail?: string;
   isFeatured: boolean;
   createdAt: string;
   updatedAt?: string;
