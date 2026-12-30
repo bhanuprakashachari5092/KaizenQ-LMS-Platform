@@ -8,6 +8,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import type { Internship } from '@/services/internshipService';
+import { getInternshipCover } from './internshipCovers';
 
 interface InternshipCardProps {
   internship: Internship;
@@ -15,20 +16,6 @@ interface InternshipCardProps {
   onViewDetails: (internship: Internship) => void;
 }
 
-const getInternshipImage = (internship: Internship): string => {
-  const text = `${internship.title || ''} ${internship.domain || ''} ${internship.requiredSkills || ''}`.toLowerCase();
-  if (text.includes('ai') || text.includes('machine') || text.includes('data'))
-    return 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&fm=webp&q=80';
-  if (text.includes('cloud') || text.includes('devops') || text.includes('kubernetes') || text.includes('aws'))
-    return 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=900&fm=webp&q=80';
-  if (text.includes('mobile') || text.includes('android') || text.includes('flutter') || text.includes('ios'))
-    return 'https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?auto=format&fit=crop&w=900&fm=webp&q=80';
-  if (text.includes('security') || text.includes('cyber') || text.includes('linux'))
-    return 'https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&w=900&fm=webp&q=80';
-  if (text.includes('java') || text.includes('backend') || text.includes('python') || text.includes('api'))
-    return 'https://images.unsplash.com/photo-1504639725590-34d0984388bd?auto=format&fit=crop&w=900&fm=webp&q=80';
-  return 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=900&fm=webp&q=80';
-};
 
 export const InternshipCard: React.FC<InternshipCardProps> = ({
   internship,
@@ -42,9 +29,10 @@ export const InternshipCard: React.FC<InternshipCardProps> = ({
     <article className="kq-intern-card">
       <img
         className="kq-intern-layer kq-intern-bg"
-        src={getInternshipImage(internship)}
-        alt={internship.title}
+        src={getInternshipCover(internship)}
+        alt={`${internship.title} internship cover`}
         loading="lazy"
+        decoding="async"
       />
 
       <div className="kq-intern-layer kq-intern-badges">
