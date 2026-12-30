@@ -92,7 +92,7 @@ export const InternshipCard: React.FC<InternshipCardProps> = ({
           </div>
         </div>
 
-        <div className="kq-intern-actions flex items-center gap-2.5 pt-1">
+        <div className="kq-intern-actions pt-1">
           <button
             type="button"
             onClick={() => onApply(internship)}
