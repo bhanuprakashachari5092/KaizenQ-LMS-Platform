@@ -45,7 +45,7 @@ const CoursesPicture: React.FC<{ courses: ICourse[] }> = ({ courses }) => {
     <div className="kq-marquee flex w-max gap-4 pr-4">
       {[...row, ...row].map((course, i) => (
         <span key={i} className="w-52 shrink-0 overflow-hidden rounded-xl bg-white shadow-lg dark:bg-slate-800">
-          <CourseCover course={course} className="h-24 w-full" />
+          <CourseCover course={course} compact className="h-24 w-full" />
           <span className="block truncate px-3 py-2 text-sm font-semibold text-slate-900 dark:text-white">{course.title}</span>
         </span>
       ))}

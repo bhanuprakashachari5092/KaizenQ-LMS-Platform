@@ -11,7 +11,7 @@ export const EnrolledCourseCard: React.FC<{ course: any; resume: CourseResume }>
   return (
     <Card className="flex flex-col gap-4">
       <div className="flex items-start gap-4">
-        <CourseCover course={course} className="h-16 w-24 shrink-0 rounded-xl" />
+        <CourseCover course={course} compact className="h-16 w-24 shrink-0 rounded-xl" />
         <div className="min-w-0 space-y-1">
           <h3 className="font-heading font-bold text-base leading-snug text-slate-900 dark:text-white">{course.title}</h3>
           <p className="text-sm text-slate-600 dark:text-slate-400 truncate">

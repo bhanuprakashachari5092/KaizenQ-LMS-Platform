@@ -6,6 +6,7 @@ import {
   normalizeTopicItem as rawNormalizeTopicItem,
   normalizeModuleItem as rawNormalizeModuleItem,
 } from '../services/courseNormalizer';
+import { getCourseCover } from '../components/courses/courseCovers';
 
 export { normalizeCourseModulesForDisplay, getPresentationLessonTitle };
 
@@ -289,10 +290,13 @@ export const normalizeContextCourse = (c: any): CourseItem => {
     tracks: c.tracks || `${normalizedModules.length || 0} Modules`,
     status: statusVal,
     price,
-    thumbnail: c.thumbnail || c.thumbnailUrl || c.banner || '/assets/images/linux_course_thumbnail.webp',
-    thumbnailUrl: c.thumbnailUrl || c.thumbnail,
+    // Curated cover for the course (photo checked against the subject, or a
+    // designed KaizenQ cover) so every surface shows the right thumbnail,
+    // even when the stored catalogue/Firestore photo is wrong or duplicated.
+    thumbnail: getCourseCover({ ...c, slug }) || c.thumbnail || c.thumbnailUrl || c.banner || '',
+    thumbnailUrl: getCourseCover({ ...c, slug }) || c.thumbnailUrl || c.thumbnail,
     thumbnailPublicId: c.thumbnailPublicId,
-    banner: c.banner || c.thumbnail,
+    banner: getCourseCover({ ...c, slug }) || c.banner || c.thumbnail,
     description: c.description || c.shortDescription || 'Comprehensive technical curriculum.',
     shortDescription: c.shortDescription || (c.description ? c.description.slice(0, 160) : 'Practical learning track.'),
     learningOutcomes: Array.isArray(c.learningOutcomes) ? c.learningOutcomes : [],
