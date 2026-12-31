@@ -25,10 +25,21 @@ import {
 } from 'lucide-react';
 import { formatDuration, studyPlan } from '@/utils/courseTime';
 import { getPresentationLessonTitle } from '@/services/courseNormalizer';
+import { useAuth } from '@/contexts/AuthContext';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import { resolveCourseSlug } from '@/services/courseService';
+import {
+  courseAliasKeys,
+  progressPercent as calcProgressPercent,
+  readCompletedLocal,
+  unionCompletedIds,
+} from '@/utils/progressTracking';
 
 export interface CourseDetailsProps {
   course: {
     id: string | number;
+    slug?: string;
     title: string;
     subtitle?: string;
     instructor: string;
@@ -72,6 +83,7 @@ export const CourseDetailsPage: React.FC<CourseDetailsProps> = ({
   onEnroll,
 }) => {
   const navigate = useNavigate();
+  const { user, userProfile } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'curriculum' | 'outcomes' | 'faq'>('overview');
   const [openModuleId, setOpenModuleId] = useState<string | number | null>(course.modules[0]?.id || null);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
@@ -122,22 +134,45 @@ export const CourseDetailsPage: React.FC<CourseDetailsProps> = ({
 
   const totalLessonsCount = allLessons.length;
 
-  const completedLessonIds = useMemo((): string[] => {
-    try {
-      const saved = localStorage.getItem(`shaivika_completed_${course.id}`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  }, [course.id]);
+  // Progress: same keys the player writes (uid + slug), union-read with
+  // legacy id/unscoped keys, then one Firestore learning_progress read so
+  // a new device shows real progress too. Previously this page read only
+  // the legacy unscoped id key, so it stayed at 0% / "Start Learning"
+  // while the player and dashboard showed the true progress.
+  const studentUid = user?.uid || userProfile?.uid || null;
+  const progressAliases = useMemo(
+    () => courseAliasKeys(resolveCourseSlug(String(course.slug || course.id)), course.slug, course.id),
+    [course.slug, course.id]
+  );
+  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>(() =>
+    readCompletedLocal(studentUid, progressAliases)
+  );
 
-  const completedCount = completedLessonIds.filter((id) =>
-    allLessons.some((l) => String(l.id) === String(id))
-  ).length;
+  useEffect(() => {
+    let cancelled = false;
+    // Local first (instant), union-merged so progress never goes back.
+    setCompletedLessonIds((prev) =>
+      unionCompletedIds(prev, readCompletedLocal(studentUid, progressAliases))
+    );
+    if (!db || !studentUid) return;
+    // Exactly one lightweight Firestore read; no listener, no polling,
+    // no backend/Render call.
+    getDoc(doc(db, 'learning_progress', `${studentUid}_${progressAliases[0]}`))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const data = snap.data() as any;
+        setCompletedLessonIds((prev) => unionCompletedIds(prev, data.completed_lessons));
+      })
+      .catch(() => {
+        // Offline / rules not yet published: local progress still shows.
+      });
+    return () => { cancelled = true; };
+  }, [studentUid, progressAliases]);
 
-  const progressPercent = totalLessonsCount > 0
-    ? Math.min(100, Math.round((completedCount / totalLessonsCount) * 100))
-    : 0;
+  const { completedCount, percent: progressPercent } = calcProgressPercent(
+    completedLessonIds,
+    allLessons.map((l) => l.id)
+  );
 
   const coursePrice = typeof (course as any)?.price === 'number' ? (course as any).price : 0;
   const isPaid = coursePrice > 0;

@@ -257,13 +257,13 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
   // the mount-time (possibly empty, new-device) state overwrites 50% -> 0%.
   const [isProgressLoaded, setIsProgressLoaded] = useState(false);
 
-  // ── Sync progress from backend API and Firestore on load ───────────────
+  // ── Sync progress from Firestore on load (no backend call) ───────────
   useEffect(() => {
     let isMounted = true;
 
     async function loadProgress() {
       if (!courseId) return;
-      // Union every source (local + backend + Firestore): progress only
+      // Union every source (local + Firestore): progress only
       // moves forward, a stale source must never erase completed lessons.
       const merged = new Map<string, string | number>();
       const addAll = (ids: unknown) => {
@@ -272,32 +272,8 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
       addAll(readCompletedLocal());
       let resumeLessonId: string | null = null;
 
-      // Backend progress endpoint (best-effort; may not be deployed)
-      try {
-        const apiBase = import.meta.env.VITE_API_URL || '/api';
-        let token: string | null = null;
-        if (user) {
-          try { token = await user.getIdToken(); } catch {}
-        }
-        if (!token) {
-          try { token = localStorage.getItem('shaivika_auth_token') || localStorage.getItem('token'); } catch {}
-        }
-        const res = await fetch(`${apiBase}/enrollments/${courseId}/progress`, {
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            'x-user-id': studentUid,
-          },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && Array.isArray(data.completedLessons)) {
-            addAll(data.completedLessons);
-            if (data.lastLessonId) resumeLessonId = String(data.lastLessonId);
-          }
-        }
-      } catch (err) {
-        console.warn('[CourseLearningLayout] Backend progress fetch notice:', err);
-      }
+      // No backend progress call: frontend + Firestore direct only, so
+      // progress adds zero load to Render/backend servers.
 
       // Firestore: learning_progress + enrollment checkpoint (new device)
       try {
@@ -841,36 +817,10 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
         localStorage.setItem(completedKey, JSON.stringify(updated));
       } catch {}
 
-      // 1. Sync to backend API
-      try {
-        const apiBase = import.meta.env.VITE_API_URL || '/api';
-        let token: string | null = null;
-        if (user) {
-          try { token = await user.getIdToken(); } catch {}
-        }
-        if (!token) {
-          token = localStorage.getItem('token') || localStorage.getItem('shaivika_auth_token');
-        }
+      // No backend progress sync: one Firestore merge write below is the
+      // only server write, and it happens only on lesson-complete.
 
-        await fetch(`${apiBase}/enrollments/progress`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            'x-user-id': studentUid,
-          },
-          body: JSON.stringify({
-            studentId: studentUid,
-            courseId: String(courseId),
-            lessonId: String(selectedLessonId),
-            totalLessonsInCourse: allLessons.length,
-          }),
-        });
-      } catch (err) {
-        console.warn('[CourseLearningLayout] Backend progress sync notice:', err);
-      }
-
-      // 2. Direct Cloud Firestore Sync
+      // Direct Cloud Firestore Sync
       try {
         if (db && studentUid) {
           const validUpdated = [...new Set(updated.map(String))]

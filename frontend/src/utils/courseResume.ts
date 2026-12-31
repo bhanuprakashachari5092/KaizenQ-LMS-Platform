@@ -1,6 +1,7 @@
 import { courseTimeService } from '@/services/courseTimeService';
 import { formatMinutes, parseDurationMinutes } from '@/utils/courseTime';
 import { courseService, clampProgressPercent, resolveCourseSlug } from '@/services/courseService';
+import { courseAliasKeys, readCompletedLocal } from '@/utils/progressTracking';
 
 export interface CourseResume {
   /** 0-100 */
@@ -19,17 +20,22 @@ export interface CourseResume {
  * must not push the bar past 100%.
  */
 export function getCourseResume(course: any, userId: string): CourseResume {
-  const checkpoint = courseService.getCourseCheckpoint(course.id, userId);
+  // Checkpoint is keyed by canonical slug in the player; read every alias
+  // and keep the highest, so this card matches player/dashboard progress.
+  const aliases = courseAliasKeys(resolveCourseSlug(String(course.slug || course.id)), course.slug, course.id);
+  let checkpoint: any = null;
+  for (const alias of aliases) {
+    const cp = courseService.getCourseCheckpoint(alias, userId);
+    if (cp && (!checkpoint || cp.progressPercent > checkpoint.progressPercent)) checkpoint = cp;
+  }
   let progress = Math.max(
     clampProgressPercent(checkpoint?.progressPercent),
     clampProgressPercent(course.progress)
   );
 
   try {
-    const saved =
-      localStorage.getItem(`shaivika_completed_${userId}_${course.id}`) ||
-      localStorage.getItem(`shaivika_completed_${course.id}`);
-    if (saved) {
+    const completedLocal = readCompletedLocal(userId, aliases);
+    if (completedLocal.length > 0) {
       const unitIds = new Set<string>();
       (course.modules || []).forEach((m: any) => {
         (m.lessons || []).forEach((l: any) => unitIds.add(String(l.id)));
@@ -37,7 +43,7 @@ export function getCourseResume(course: any, userId: string): CourseResume {
           (t.learningUnits || t.units || t.lessons || []).forEach((u: any) => unitIds.add(String(u.id)));
         });
       });
-      const done = [...new Set((JSON.parse(saved) as unknown[]).map(String))].filter((id) => unitIds.has(id));
+      const done = [...new Set([...completedLocal, ...((checkpoint?.completedSubtopics || []) as unknown[]).map(String)])].filter((id) => unitIds.has(id));
       if (unitIds.size > 0) {
         progress = Math.max(progress, clampProgressPercent((done.length / unitIds.size) * 100));
       }
