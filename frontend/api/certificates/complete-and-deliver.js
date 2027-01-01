@@ -12,9 +12,10 @@
  * per student+course, unique ID KQ-YYYY-XXXX from a Firestore counter.
  */
 import { formatCertificateId, getAdmin, verifyBearerToken, sendCertificateEmail } from '../_lib/certificate.js';
+import { certificatesOf, indiaDate, pickStudentName } from '../_lib/certificateRecords.js';
 import { credentialSource, generateSlidesCertificate } from '../_lib/googleSlidesCertificate.js';
 
-export default async (req, res) => {
+export const createHandler = ({ getAdmin, verifyBearerToken, sendCertificateEmail, generateSlidesCertificate }) => async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
   try {
     const decoded = await verifyBearerToken(req);
@@ -31,12 +32,15 @@ export default async (req, res) => {
     // Never trust client-sent identity: email/name come from the verified
     // token and the student's Firestore profile, not the request body.
     const studentEmail = decoded.email || '';
-    let studentName = decoded.name || '';
+    let profileNames = [];
     try {
       const profile = await db.collection('profiles').doc(uid).get();
-      if (profile.exists) studentName = profile.data().name || profile.data().displayName || studentName;
+      if (profile.exists) {
+        const p = profile.data();
+        profileNames = [p.name, p.fullName, p.full_name, p.displayName];
+      }
     } catch { /* profile is best-effort */ }
-    studentName = studentName || body.studentName || 'Student';
+    const studentName = pickStudentName(...profileNames, decoded.name, body.studentName);
 
     // --- Confirm enrollment + completion from Firestore (source of truth) ---
     // Identifiers drifted over time: checkout stores the enrollment doc as
@@ -58,10 +62,12 @@ export default async (req, res) => {
       ['aws', 'aws-cloud-practitioner-to-developer'],
     ];
     const normId = (v) => String(v == null ? '' : v).trim().toLowerCase();
-    const courseAliases = new Set([normId(courseId)].filter(Boolean));
-    for (const group of COURSE_ALIAS_GROUPS) {
-      if (group.includes(normId(courseId))) group.forEach((a) => courseAliases.add(a));
-    }
+    const courseAliases = new Set();
+    const addAliases = (...ids) => ids.map(normId).filter(Boolean).forEach((id) => {
+      courseAliases.add(id);
+      COURSE_ALIAS_GROUPS.filter((g) => g.includes(id)).forEach((g) => g.forEach((a) => courseAliases.add(a)));
+    });
+    addAliases(courseId);
     const rowMatchesCourse = (row, docId) => {
       const values = [row && row.course_id, row && row.course_slug, row && row.courseId, row && row.courseSlug];
       if (values.some((v) => v != null && courseAliases.has(normId(v)))) return true;
@@ -106,6 +112,8 @@ export default async (req, res) => {
         if (enrollment) break;
       }
     }
+    // The enrollment names the course by both its id and its slug.
+    if (enrollment) addAliases(enrollment.course_id, enrollment.course_slug, enrollment.courseId, enrollment.courseSlug);
     if (enrollment && isCancelled(enrollment)) {
       return res.status(403).json({ success: false, error: 'Enrollment for this course was cancelled' });
     }
@@ -118,19 +126,18 @@ export default async (req, res) => {
     let learningProgress = 0;
     let learningCompleted = false;
     try {
-      let learning = null;
+      // The same course can have several rows (old id, new slug): any one of
+      // them at 100% proves completion, a stale one must not hide it.
+      const rows = [];
       for (const alias of courseAliases) {
         const lp = await db.collection('learning_progress').doc(`${uid}_${alias}`).get();
-        if (lp.exists) { learning = lp.data(); break; }
+        if (lp.exists) rows.push(lp.data());
       }
-      if (!learning) {
-        const snap = await db.collection('learning_progress').where('user_id', '==', uid).get();
-        const hit = snap.docs.find((d) => rowMatchesCourse(d.data(), d.id));
-        learning = hit ? hit.data() : null;
-      }
-      if (learning) {
-        learningProgress = progressOf(learning);
-        learningCompleted = learning.completed === true
+      const snap = await db.collection('learning_progress').where('user_id', '==', uid).get();
+      snap.docs.filter((d) => rowMatchesCourse(d.data(), d.id)).forEach((d) => rows.push(d.data()));
+      for (const learning of rows) {
+        learningProgress = Math.max(learningProgress, progressOf(learning));
+        learningCompleted ||= learning.completed === true
           || String(learning.status || '').toLowerCase() === 'completed';
       }
     } catch { /* best-effort */ }
@@ -170,6 +177,7 @@ export default async (req, res) => {
     if (!completedFlag && progress < 100 && !learningCompleted && learningProgress < 100) {
       return res.status(403).json({
         success: false,
+        code: 'not_complete',
         error: `Course is not 100% complete yet (server progress: ${Math.max(progress, learningProgress)}%)`,
       });
     }
@@ -182,10 +190,21 @@ export default async (req, res) => {
     }
     courseTitle = courseTitle || body.courseTitle || 'Course';
     const now = new Date();
-    const dateStr = now.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
+    const dateStr = indiaDate(now);
 
     // --- Idempotent issuance: deterministic doc id per student+course ---
-    const certDocRef = db.collection('certificates').doc(`${uid}_${courseId.replace(/\//g, '_')}`);
+    // A certificate already issued under another id/slug of this course is
+    // reused, so one course never gets two certificate numbers.
+    const earlier = (await certificatesOf(db, { uid })).find((c) => courseAliases.has(normId(c.courseId)));
+    const certDocRef = db.collection('certificates')
+      .doc(earlier ? earlier.docId : `${uid}_${courseId.replace(/\//g, '_')}`);
+    if (!studentName && !(earlier && pickStudentName(earlier.studentName))) {
+      return res.status(422).json({
+        success: false,
+        code: 'name_required',
+        error: 'Please write your full name in English letters in your profile, then claim your certificate again.',
+      });
+    }
     let certificateId;
     let alreadyIssued = false;
     let issuedName = studentName;
@@ -198,7 +217,9 @@ export default async (req, res) => {
       if (existing.exists && existing.data().certificateId) {
         const prev = existing.data();
         certificateId = prev.certificateId;
-        issuedName = prev.studentName || issuedName;
+        // Replace a stored name only when it cannot be printed at all.
+        issuedName = pickStudentName(prev.studentName) || studentName;
+        if (issuedName !== prev.studentName) tx.set(certDocRef, { studentName: issuedName }, { merge: true });
         issuedTitle = prev.courseTitle || prev.courseName || issuedTitle;
         issuedDate = prev.completionDate || issuedDate;
         prevDriveFileId = prev.googleDriveFileId || null;
@@ -310,3 +331,5 @@ export default async (req, res) => {
     return res.status(err.statusCode || 500).json({ success: false, error: err.message || 'Certificate generation failed' });
   }
 };
+
+export default createHandler({ getAdmin, verifyBearerToken, sendCertificateEmail, generateSlidesCertificate });

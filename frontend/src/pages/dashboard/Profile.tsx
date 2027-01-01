@@ -100,13 +100,7 @@ export const Profile: React.FC = () => {
 
   const dailyStreak = useMemo(() => streakService.getStreaks(userId).dailyStreak || 0, [streakService, userId]);
   const totalActiveSeconds = useMemo(() => courseTimeService.getTotalActiveSeconds(userId), [userId]);
-  const earnedCertsCount = useMemo(() => {
-    const progress = courses.map((course) => {
-      const cp = courseService.getCourseCheckpoint(String(course.id), userId);
-      return { course, percentage: cp?.progressPercent ?? 0 };
-    });
-    return certService.checkEligibilityAndGenerate(progress, fullName || 'Learner', userId).length;
-  }, [certService, courses, fullName, userId]);
+  const earnedCertsCount = useMemo(() => certService.getCertificates(userId).length, [certService, userId]);
 
   const handleBack = () => {
     if (window.history.state && typeof window.history.state.idx === 'number' && window.history.state.idx > 0) {

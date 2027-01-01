@@ -46,7 +46,19 @@ Certificates stay publicly readable for QR verification; creation remains
 admin/server-only (Admin SDK bypasses rules). Students can update only their
 own enrollment progress fields.
 
+## Template and dashboard
+
+- The PDF is made from the Google Slides template: the text of
+  `{{Full_Name}}`, `{{Course_Name}}`, `{{Date}}`, `{{Cert_ID}}` and
+  `{{QR_Code}}` is removed from the export and the values are written in the
+  same place. Keep each placeholder alone in its own text box.
+- The name must be in English letters (the PDF fonts are Latin only). Other
+  names get a message asking the student to change the profile name; no
+  certificate ID is used up.
+- The dashboard reads certificates from the server and issues one for every
+  finished course that has none. The browser never makes up an ID.
+
 ## Test
 
-`node tests/certificate.test.js` — ID format, verify URL, PDF generation
+`node --test tests/certificates.test.mjs` and `node tests/certificate.test.js` — ID format, verify URL, PDF generation
 (sample + long names). Requires `pdf-lib` and `qrcode` installed.

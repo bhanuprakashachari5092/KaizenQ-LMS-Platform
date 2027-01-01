@@ -20,8 +20,10 @@ import { openTutor } from '@/components/tutor/openTutor';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCourses } from '@/contexts/CourseContext';
 import { API_BASE_URL } from '@/config/api';
-import { CertificateService, AchievementService } from '@/services/achievementService';
+import { AchievementService } from '@/services/achievementService';
 import type { Certificate } from '@/services/achievementService';
+import { downloadCertificatePdf } from '@/services/certificateApi';
+import { useMyCertificates } from '@/hooks/useMyCertificates';
 import { courseService, clampProgressPercent, resolveCourseSlug } from '@/services/courseService';
 import { assignmentService, type AssignmentSubmission } from '@/services/assignmentService';
 import { StudentAssignmentList, collectAssignments } from '@/components/dashboard/StudentAssignmentList';
@@ -136,7 +138,7 @@ export const Dashboard: React.FC = () => {
 
   // Certificate Modal State
   const [activePreviewCert, setActivePreviewCert] = useState<Certificate | null>(null);
-  const [loadingCertId, setLoadingCertId] = useState<string | null>(null);
+  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
 
   const activeUserId = user?.uid || 'default_student';
 
@@ -335,379 +337,22 @@ export const Dashboard: React.FC = () => {
   
 
 
-  // Unlocked Certificates (dynamically check eligibility and generate verified credentials)
-  const certificateService = React.useMemo(() => new CertificateService(), []);
-  const studentName = userProfile?.name || user?.displayName || 'Scholar student';
-  const earnedCerts = React.useMemo(() => {
-    return certificateService.checkEligibilityAndGenerate(
-      coursesProgress,
-      studentName,
-      userProfile?.uid || user?.uid || 'default_student'
-    );
-  }, [coursesProgress, studentName, userProfile, user]);
-
-  // Synchronize all saved certificates from local storage to backend registry
-  const earnedCertKeys = React.useMemo(() => {
-    return (earnedCerts || []).map(c => `${c.courseId}_${c.verificationId}`).join(',');
-  }, [earnedCerts]);
-
-  React.useEffect(() => {
-    // Only attempt backend certificate sync if user is authenticated
-    if (!user || !user.email) return;
-
-    const uid = userProfile?.uid || user.uid;
-    const studentEmail = user.email;
-    const studentId = uid;
-    const apiBase = '/api'; // certificate automation: same-origin Vercel functions
-
-    const fetchAndSyncFromBackend = async () => {
-      try {
-        let token = '';
-        if (typeof (user as any).getIdToken === 'function') {
-          try {
-            token = await (user as any).getIdToken();
-          } catch {}
-        }
-
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-
-        const response = await fetch(`${apiBase}/certificates/student/${encodeURIComponent(studentEmail)}`, { headers });
-        if (!response.ok) {
-          return;
-        }
-        const contentType = response.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          const resData = await response.json();
-          if (resData.success && Array.isArray(resData.data)) {
-            resData.data.forEach((backendCert: any) => {
-              const mappedCert: Certificate = {
-                id: `cert_${backendCert.courseId}_${Date.now()}`,
-                courseId: backendCert.courseId,
-                courseTitle: backendCert.courseName || backendCert.courseTitle || 'Course',
-                studentName: backendCert.studentName,
-                studentId: backendCert.studentId,
-                instructorName: backendCert.instructorName || 'Shaivika Groups Board',
-                completionDate: backendCert.completionDate || backendCert.issueDate,
-                verificationId: backendCert.certificateId || backendCert.verificationId,
-                googleDriveLink: backendCert.pdfUrl || backendCert.googleDriveLink,
-              };
-              certificateService.saveExternalCertificate(studentId, mappedCert);
-              localStorage.setItem(`shaivika_cert_synced_${mappedCert.verificationId}`, 'true');
-            });
-          }
-        }
-      } catch (err) {
-        // Quietly catch background sync connection notices
-      }
-    };
-
-    fetchAndSyncFromBackend().then(() => {
-      // Collect certificates from both active user and default student keys
-      const certsToSync: Certificate[] = [];
-      
-      const activeCerts = certificateService.getCertificates(uid);
-      if (Array.isArray(activeCerts)) certsToSync.push(...activeCerts);
-      
-      if (uid !== 'default_student') {
-        const defaultCerts = certificateService.getCertificates('default_student');
-        if (Array.isArray(defaultCerts)) {
-          defaultCerts.forEach((dc) => {
-            if (!certsToSync.some((c) => c.verificationId === dc.verificationId)) {
-              certsToSync.push(dc);
-            }
-          });
-        }
-      }
-
-      if (certsToSync.length === 0) return;
-
-      const syncCertificate = async (cert: any) => {
-        const isMockId = String(cert.verificationId).includes('MOCK') || cert.verificationId === 'KQ-CERT-MOCK-ID';
-        const syncKey = `shaivika_cert_synced_${cert.verificationId}`;
-        if (localStorage.getItem(syncKey) === 'true' && !isMockId) return;
-
-        // Resolve actual modules count dynamically from course progress data
-        const progressItem = coursesProgress.find(p => String(p.course.id) === String(cert.courseId));
-        const actualModulesCount = (progressItem?.course?.modules && progressItem.course.modules.length) || 
-                                   (progressItem?.course?.syllabus && progressItem.course.syllabus.length) || 
-                                   cert.modulesCount || 8;
-
-        try {
-          let token: string | null = null;
-          if (user) {
-            try {
-              token = await user.getIdToken();
-            } catch (tErr) {
-              console.warn('Failed to fetch initial ID token:', tErr);
-            }
-          }
-          if (!token) {
-            token = localStorage.getItem('token') || localStorage.getItem('shaivika_auth_token');
-          }
-
-          const getHeaders = (t: string | null) => {
-            const h: Record<string, string> = { 'Content-Type': 'application/json' };
-            if (t) {
-              h['Authorization'] = `Bearer ${t}`;
-            }
-            return h;
-          };
-
-          const apiBase = '/api'; // certificate automation: same-origin Vercel functions
-          const safeFetchJson = async (url: string, options: RequestInit) => {
-            try {
-              const res = await fetch(url, options);
-              if (!res.ok) {
-                console.error(`[API ERROR] ${options.method || 'GET'} ${url} returned ${res.status} ${res.statusText}`);
-                const contentType = res.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
-                  const errData = await res.json();
-                  return { success: false, status: res.status, error: errData.error || errData.message || res.statusText };
-                }
-                return { success: false, status: res.status, error: `HTTP ${res.status}: ${res.statusText}` };
-              }
-              const contentType = res.headers.get('content-type');
-              if (contentType && contentType.includes('application/json')) {
-                const data = await res.json();
-                return { success: true, status: res.status, data };
-              }
-              return { success: true, status: res.status, data: {} };
-            } catch (fetchErr) {
-              console.error(`[API NETWORK ERROR] Failed to fetch ${url}:`, fetchErr);
-              throw fetchErr;
-            }
-          };
-
-          let syncRes = await safeFetchJson(`${apiBase}/certificates/complete-and-deliver`, {
-            method: 'POST',
-            headers: getHeaders(token),
-            body: JSON.stringify({
-              studentId,
-              studentName,
-              studentEmail,
-              courseId: cert.courseId,
-              courseTitle: cert.courseTitle,
-              completionPercentage: 100,
-              instructorName: cert.instructorName || 'Shaivika Groups Board',
-              courseDuration: cert.courseDuration || '24 Hours',
-              modulesCount: actualModulesCount,
-              verificationId: cert.verificationId,
-              forceRegenerate: false
-            }),
-          });
-
-          let syncData = syncRes.data || {};
-          const isAuthError = syncRes.status === 401 || (syncRes.error && String(syncRes.error).toLowerCase().includes('firebase id token'));
-
-          if (isAuthError && user) {
-            console.warn('Sync request unauthorized (token expired/invalid). Refreshing token...');
-            try {
-              token = await user.getIdToken(true);
-              syncRes = await safeFetchJson(`${apiBase}/certificates/complete-and-deliver`, {
-                method: 'POST',
-                headers: getHeaders(token),
-                body: JSON.stringify({
-                  studentId,
-                  studentName,
-                  studentEmail,
-                  courseId: cert.courseId,
-                  courseTitle: cert.courseTitle,
-                  completionPercentage: 100,
-                  instructorName: cert.instructorName || 'Shaivika Groups Board',
-                  courseDuration: cert.courseDuration || '24 Hours',
-                  modulesCount: actualModulesCount,
-                  verificationId: cert.verificationId,
-                  forceRegenerate: false
-                }),
-              });
-              syncData = syncRes.data || {};
-            } catch (refreshErr) {
-              console.error('Failed to retry sync with refreshed ID token:', refreshErr);
-            }
-          }
-
-          if (syncRes.success && syncData.success) {
-            localStorage.setItem(syncKey, 'true');
-            localStorage.setItem(`shaivika_cert_synced_${syncData.certificateId}`, 'true');
-
-            // Update local certificate with the real backend data
-            const allCerts = certificateService.getCertificates(studentId);
-            const found = allCerts.find(c => c.courseId === cert.courseId);
-            if (found) {
-              found.verificationId = syncData.certificateId;
-              found.googleDriveLink = syncData.googleDriveLink;
-              found.certificateSource = syncData.certificateSource;
-              found.templateError = syncData.templateError || null;
-              found.modulesCount = actualModulesCount;
-              certificateService.saveExternalCertificate(studentId, found);
-            }
-          }
-        } catch (err) {
-          console.warn('Certificate registry sync error:', err);
-        }
-      };
-
-      certsToSync.forEach((cert) => {
-        syncCertificate(cert);
-      });
-    });
-  }, [earnedCertKeys, user?.uid, user?.email, userProfile?.email, studentName, certificateService]);
-
-  const handleViewCertificate = async (cert: Certificate) => {
-    if (loadingCertId) return;
-    const isMock = String(cert.verificationId).includes('MOCK'); // real IDs look like KQ-2026-0001
-    if (!isMock) {
-      setActivePreviewCert(cert);
-      return;
-    }
-
-    setLoadingCertId(cert.courseId);
-    const toastId = toast.loading('Retrieving official verified certificate from registry...');
-    try {
-      const uid = userProfile?.uid || user?.uid || 'default_student';
-      const studentEmail = user?.email || userProfile?.email || 'shaivikagroups@gmail.com';
-      const studentId = uid;
-
-      const apiBase = '/api'; // certificate automation: same-origin Vercel functions
-
-      const safeFetchJson = async (url: string, options: RequestInit) => {
-        try {
-          const res = await fetch(url, options);
-          if (!res.ok) {
-            console.error(`[API ERROR] ${options.method || 'GET'} ${url} returned ${res.status} ${res.statusText}`);
-            const contentType = res.headers.get('content-type');
-            if (contentType && contentType.includes('application/json')) {
-              const errData = await res.json();
-              return { success: false, status: res.status, error: errData.error || errData.message || res.statusText };
-            }
-            return { success: false, status: res.status, error: `HTTP ${res.status}: ${res.statusText}` };
-          }
-          const contentType = res.headers.get('content-type');
-          if (contentType && contentType.includes('application/json')) {
-            const data = await res.json();
-            return { success: true, status: res.status, data };
-          }
-          return { success: true, status: res.status, data: {} };
-        } catch (fetchErr) {
-          console.error(`[API NETWORK ERROR] Failed to fetch ${url}:`, fetchErr);
-          throw fetchErr;
-        }
-      };
-
-      const verifyToken = user ? await (user as any).getIdToken().catch(() => '') : '';
-      const verifyRes = await fetch(`${apiBase}/certificates/student/${encodeURIComponent(studentEmail)}`, {
-        headers: verifyToken ? { Authorization: `Bearer ${verifyToken}` } : {},
-      });
-      if (verifyRes.ok) {
-        const contentType = verifyRes.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          const verifyData = await verifyRes.json();
-          if (verifyData.success && Array.isArray(verifyData.data)) {
-            const matched = verifyData.data.find((c: any) => String(c.courseId) === String(cert.courseId));
-            if (matched && matched.certificateId) {
-              const updated: Certificate = {
-                ...cert,
-                verificationId: matched.certificateId,
-                googleDriveLink: matched.pdfUrl || matched.googleDriveLink,
-              };
-              certificateService.saveExternalCertificate(studentId, updated);
-              toast.success('Certificate loaded successfully!', { id: toastId });
-              setActivePreviewCert(updated);
-              setLoadingCertId(null);
-              return;
-            }
-          }
-        }
-      }
-
-      // 2. Trigger generation
-      const progressItem = coursesProgress.find(p => String(p.course.id) === String(cert.courseId));
-      const actualModulesCount = (progressItem?.course?.modules && progressItem.course.modules.length) || 
-                                 (progressItem?.course?.syllabus && progressItem.course.syllabus.length) || 
-                                 cert.modulesCount || 8;
-
-      let token: string | null = null;
-      if (user) {
-        try {
-          token = await user.getIdToken();
-        } catch {}
-      }
-      if (!token) {
-        token = localStorage.getItem('token') || localStorage.getItem('shaivika_auth_token');
-      }
-
-      const getHeaders = (t: string | null) => {
-        const h: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (t) h['Authorization'] = `Bearer ${t}`;
-        return h;
-      };
-
-      const deliverRes = await safeFetchJson(`${apiBase}/certificates/complete-and-deliver`, {
-        method: 'POST',
-        headers: getHeaders(token),
-        body: JSON.stringify({
-          studentId,
-          studentName,
-          studentEmail,
-          courseId: cert.courseId,
-          courseTitle: cert.courseTitle,
-          completionPercentage: 100,
-          instructorName: cert.instructorName || 'Shaivika Groups Board',
-          courseDuration: cert.courseDuration || '24 Hours',
-          modulesCount: actualModulesCount,
-          verificationId: cert.verificationId,
-          forceRegenerate: true
-        }),
-      });
-
-      const deliverData = deliverRes.data || {};
-      if (deliverRes.success && deliverData.success) {
-        const updated: Certificate = {
-          ...cert,
-          verificationId: deliverData.certificateId,
-          googleDriveLink: deliverData.googleDriveLink,
-          certificateSource: deliverData.certificateSource,
-          templateError: deliverData.templateError || null,
-          modulesCount: actualModulesCount,
-        };
-        certificateService.saveExternalCertificate(studentId, updated);
-        if (deliverData.templateError) {
-          toast.error('Certificate registered, but PDF generation failed. See details in the certificate window.', { id: toastId });
-        } else {
-          toast.success('Official Certificate generated successfully!', { id: toastId });
-        }
-        setActivePreviewCert(updated);
-      } else {
-        toast.error(deliverRes.error || deliverData.error || 'Failed to retrieve official certificate.', { id: toastId });
-      }
-    } catch (err) {
-      console.error(err);
-      toast.error('Network error. Failed to retrieve official certificate.', { id: toastId });
-    } finally {
-      setLoadingCertId(null);
-    }
-  };
+  // Certificates come from the server; finishing a course issues one here.
+  const studentName = userProfile?.name || user?.displayName || '';
+  const finishedCourses = coursesProgress.filter((c) => c.percentage === 100).map((c) => c.course as any);
+  const {
+    certificates: earnedCerts, pending: pendingCerts, loading: certsLoading, listError: certListError,
+    retry: retryCertificate, refresh: refreshCertificates,
+  } = useMyCertificates(user, finishedCourses, studentName);
 
   const handleDownloadCertificate = async (cert: Certificate) => {
+    setDownloadingCertId(cert.verificationId);
     try {
-      const token = user ? await (user as any).getIdToken() : '';
-      const res = await fetch(`/api/certificates/download?certificateId=${encodeURIComponent(cert.verificationId)}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `KaizenQ-Certificate-${cert.verificationId}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error(err);
-      toast.error('Certificate PDF download failed. Please try View Certificate first.');
+      await downloadCertificatePdf(user, cert.verificationId);
+    } catch (err: any) {
+      toast.error(err?.message || 'Certificate PDF download failed. Please try again.');
+    } finally {
+      setDownloadingCertId(null);
     }
   };
 
@@ -1192,12 +837,21 @@ export const Dashboard: React.FC = () => {
               </button>
             </div>
 
+            {certTab === 'completed' && certListError && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <span>{certListError}</span>
+                <button type="button" onClick={refreshCertificates} className="font-semibold underline cursor-pointer">
+                  Try again
+                </button>
+              </div>
+            )}
+
             {certTab === 'completed' ? (
-              earnedCerts.length === 0 ? (
+              earnedCerts.length + pendingCerts.length === 0 ? (
                 <div className="p-10 text-center border border-slate-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-900 space-y-2">
                   <Award className="w-8 h-8 text-slate-400 mx-auto" />
                   <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                    No completed certificates yet
+                    {certsLoading ? 'Loading your certificates…' : 'No completed certificates yet'}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
                     Complete 100% of a course to unlock your verified certificate.
@@ -1205,6 +859,30 @@ export const Dashboard: React.FC = () => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {pendingCerts.map((item) => (
+                    <div
+                      key={item.courseId}
+                      className="p-5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-2">
+                        <h3 className="font-heading font-bold text-sm text-slate-900 dark:text-white line-clamp-2" title={item.courseTitle}>
+                          {item.courseTitle}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400" role="status">
+                          {item.error || 'Preparing your certificate…'}
+                        </p>
+                      </div>
+                      {item.error && (
+                        <button
+                          type="button"
+                          onClick={() => retryCertificate(item.courseId)}
+                          className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs font-semibold cursor-pointer"
+                        >
+                          Try again
+                        </button>
+                      )}
+                    </div>
+                  ))}
                   {earnedCerts.map((cert) => (
                     <div
                       key={cert.id}
@@ -1236,7 +914,7 @@ export const Dashboard: React.FC = () => {
                       <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
                         <button
                           type="button"
-                          onClick={() => handleViewCertificate(cert)}
+                          onClick={() => setActivePreviewCert(cert)}
                           className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <Award className="w-3.5 h-3.5" />
@@ -1247,10 +925,11 @@ export const Dashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleDownloadCertificate(cert)}
+                            disabled={downloadingCertId === cert.verificationId}
                             className="py-2 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            <span>PDF</span>
+                            <span>{downloadingCertId === cert.verificationId ? 'Downloading…' : 'PDF'}</span>
                           </button>
                           <a
                             href={`/verify-certificate/${cert.verificationId}`}
