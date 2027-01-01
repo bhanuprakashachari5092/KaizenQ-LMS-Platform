@@ -9,9 +9,11 @@
  *      enough) to read placeholder geometry/style for {{Full_Name}},
  *      {{Course_Name}}, {{Date}}, {{QR_Code}}, {{Cert_ID}}.
  *   2. Drive files.export the template itself to PDF (Viewer access).
- *   3. pdf-lib overlay: cover each placeholder's full element bounds (+padding) with its
- *      own/underlying shape fill and draw the value centred/fitted; draw
- *      a real QR (verify URL) fitted inside the {{QR_Code}} box.
+ *   3. pdf-lib: take the placeholder text out of the exported PDF and write
+ *      the values in its place, so the artwork is never painted over. Only
+ *      when that text cannot be isolated (e.g. a label in the same box) are
+ *      the placeholders covered instead. A real QR (verify URL) goes into
+ *      the {{QR_Code}} box.
  *   4. Return PDF bytes for preview/download/email. Saving to the Drive
  *      folder is OPTIONAL and non-blocking: attempted only when
  *      GOOGLE_CERTIFICATE_DRIVE_UPLOAD=true (needs a Shared Drive or OAuth
@@ -36,6 +38,7 @@ import crypto from 'node:crypto';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { verifyUrl } from './certificate.js';
+import { removeTextInAreas } from './pdfPlaceholders.js';
 
 const DEFAULT_TEMPLATE_ID = '13QVF7EDqdi3ehUFOSH6PlBfk-sBKq_DUyD_y5-2P4_0';
 const DEFAULT_FOLDER_ID = '1bK7uEUjME739PrOkGw5vrfm6yOfkyDuU';
@@ -531,6 +534,72 @@ function drawValue(page, fonts, box, value, scale, { centerOnPage = false } = {}
   }
 }
 
+/** Keep only what the PDF's built-in fonts can draw (Latin letters). */
+function printable(font, value) {
+  const known = new Set(font.getCharacterSet());
+  return [...String(value ?? '').normalize('NFC')]
+    .map((ch) => (known.has(ch.codePointAt(0)) ? ch
+      : [...ch.normalize('NFKD')].filter((c) => known.has(c.codePointAt(0))).join('') || ' '))
+    .join('').replace(/\s+/g, ' ').trim();
+}
+
+/** Write a value where its placeholder was: same centre, baseline, colour. */
+function writeValue(page, font, box, value, scale, baseline, opts) {
+  const { size: wanted, maxWidth, lines: maxLines = 1, lift = 0, shift = 0 } = opts;
+  const centerX = (box.x + box.width / 2) * scale.sx + shift;
+  let size = wanted;
+  let lines = [value];
+  const tooWide = () => lines.some((l) => font.widthOfTextAtSize(l, size) > maxWidth);
+  while (tooWide() && size > 6) {
+    // Shrink on one line first; use a second line once it gets small.
+    size -= 0.5;
+    lines = maxLines > 1 && size <= wanted * 0.75 ? wrapText(font, value, size, maxWidth) : [value];
+    if (lines.length > maxLines) lines = [value];
+  }
+  const lineHeight = size * 1.15;
+  const middle = baseline + lift + wanted * 0.36; // optical middle of the placeholder
+  let y = lines.length > 1
+    ? middle - size * 0.36 + ((lines.length - 1) * lineHeight) / 2
+    : baseline + lift;
+  for (const line of lines) {
+    page.drawText(line, { x: centerX - font.widthOfTextAtSize(line, size) / 2, y, size, font, color: box.color });
+    y -= lineHeight;
+  }
+}
+
+/** Fill the template without covering anything. False = not possible. */
+function fillCleanly(pdf, page, fonts, boxes, values, scale) {
+  const names = ['{{Full_Name}}', '{{Course_Name}}', '{{Date}}', '{{Cert_ID}}', '{{QR_Code}}'];
+  if (names.some((n) => boxes[n].prefix.trim() || boxes[n].suffix.trim())) return false;
+  const areas = names.map((n) => ({
+    x: boxes[n].x * scale.sx,
+    y: page.getHeight() - (boxes[n].y + boxes[n].height) * scale.sy,
+    width: boxes[n].width * scale.sx,
+    height: boxes[n].height * scale.sy,
+  }));
+  let baselines;
+  try {
+    baselines = removeTextInAreas(pdf, page, areas);
+  } catch (e) {
+    console.warn('[certificates] Placeholder text could not be removed, covering it instead:', e.message);
+  }
+  if (!baselines) return false;
+  const pt = scale.sy * 12700;
+  const size = (n, fallback) => (boxes[n].fontSizePt || fallback) * pt;
+  const pick = (n) => (boxes[n].bold ? fonts.bold : fonts.regular);
+  const wide = (i) => Math.max(areas[i].width, page.getWidth() * 0.5);
+  writeValue(page, pick(names[0]), boxes[names[0]], values.studentName, scale, baselines[0],
+    { size: size(names[0], 16) * 1.25, maxWidth: wide(0), lift: pt });
+  writeValue(page, pick(names[1]), boxes[names[1]], values.courseTitle, scale, baselines[1],
+    { size: size(names[1], 17), maxWidth: wide(1) - 20, lines: 2 });
+  // The template's date sits on its underline: lift it clear of the line.
+  writeValue(page, fonts.bold, boxes[names[2]], values.date, scale, baselines[2],
+    { size: size(names[2], 8) * 1.2, maxWidth: areas[2].width, lift: 2.5 * pt, shift: 7 * pt });
+  writeValue(page, fonts.bold, boxes[names[3]], values.certificateId, scale, baselines[3],
+    { size: size(names[3], 7) * 1.2, maxWidth: areas[3].width, lift: -2 * pt });
+  return true;
+}
+
 async function overlayCertificate(pdfBytes, presentation, boxes, values, certificateId) {
   const pdf = await PDFDocument.load(pdfBytes);
   const page = pdf.getPage(0);
@@ -542,10 +611,20 @@ async function overlayCertificate(pdfBytes, presentation, boxes, values, certifi
     regular: await pdf.embedFont(StandardFonts.Helvetica),
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
-  drawValue(page, fonts, boxes['{{Full_Name}}'], values.studentName, scale, { centerOnPage: true });
-  drawValue(page, fonts, boxes['{{Course_Name}}'], values.courseTitle, scale, { centerOnPage: true });
-  drawValue(page, fonts, boxes['{{Date}}'], values.date, scale);
-  drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale);
+  const text = {
+    studentName: printable(fonts.regular, values.studentName),
+    courseTitle: printable(fonts.regular, values.courseTitle),
+    date: printable(fonts.regular, values.date),
+    certificateId,
+  };
+  if (!text.studentName) throw new Error('The name on this certificate is not in English letters. Please change the name in your profile to English letters and claim the certificate again.');
+  const clean = fillCleanly(pdf, page, fonts, boxes, text, scale);
+  if (!clean) {
+    drawValue(page, fonts, boxes['{{Full_Name}}'], text.studentName, scale, { centerOnPage: true });
+    drawValue(page, fonts, boxes['{{Course_Name}}'], text.courseTitle, scale, { centerOnPage: true });
+    drawValue(page, fonts, boxes['{{Date}}'], text.date, scale);
+    drawValue(page, fonts, boxes['{{Cert_ID}}'], certificateId, scale);
+  }
 
   // {{QR_Code}} box in Manoj's template is wide but short, so fitting
   // inside it made a tiny unscannable QR. Anchor the square at the box
@@ -556,7 +635,7 @@ async function overlayCertificate(pdfBytes, presentation, boxes, values, certifi
   const bh = qrBox.height * scale.sy;
   const by = page.getHeight() - qrBox.y * scale.sy - bh;
   // Cover only the placeholder glyphs (white background there).
-  page.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(1, 1, 1) });
+  if (!clean) page.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(1, 1, 1) });
   const qrPng = await QRCode.toBuffer(verifyUrl(certificateId), {
     type: 'png', width: 480, margin: 1, color: { dark: '#0a1a3f', light: '#ffffff' },
   });

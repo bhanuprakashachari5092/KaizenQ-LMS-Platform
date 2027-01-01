@@ -25,6 +25,7 @@ import type { ModuleData } from './ModuleAccordion';
 
 import { CertificatePreviewModal } from '../courses/CertificatePreviewModal';
 import { CertificateService } from '@/services/achievementService';
+import { certificateApi } from '@/services/certificateApi';
 import { CourseActionConfirmModal } from '../courses/CourseActionConfirmModal';
 import { ExitCourseConfirmationDialog } from './ExitCourseConfirmationDialog';
 import { useCourseExitGuard } from '@/hooks/useCourseExitGuard';
@@ -669,84 +670,29 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
     setIsGeneratingCert(true);
 
     try {
-      let token: string | null = null;
-      if (user) {
-        try { token = await user.getIdToken(); } catch {}
-      }
-      if (!token) {
-        token = localStorage.getItem('token') || localStorage.getItem('shaivika_auth_token');
-      }
-
-      const apiBase = '/api'; // certificate automation: same-origin Vercel functions
-      const response = await fetch(`${apiBase}/certificates/complete-and-deliver`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          studentId: studentUid,
-          studentName: userName,
-          studentEmail: user?.email || (userProfile as any)?.email || '',
-          completionPercentage: 100,
-          courseId: String(courseId),
-          courseTitle,
-          instructorName: 'Shaivika Groups Board',
-          modulesCount: modules.length || 8,
-          courseDuration: '24 Hours',
-          completionDate: new Date().toISOString(),
-        }),
+      if (!user) throw new Error('Please sign in again to get your certificate.');
+      const cert = await certificateApi.issue(user, {
+        courseId: String(courseId),
+        courseTitle,
+        studentName: userName,
+        modulesCount: modules.length || undefined,
+        courseDuration,
       });
-
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.success && data.certificateId) {
-        const cert = {
-          success: true,
-          certificateId: data.certificateId,
-          verificationId: data.certificateId,
-          googleDriveLink: data.googleDriveLink || data.pdfUrl || '',
-          certificateSource: data.certificateSource || '',
-          templateError: data.templateError || null,
-          completionDate: data.completionDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-'),
-          studentId: studentUid,
-          studentName: data.studentName || userName,
-          courseTitle: data.courseTitle || courseTitle,
-          modulesCount: modules.length || 8,
-          courseDuration: '24 Hours',
-        };
-        try {
-          const certSvc = new CertificateService();
-          const studentCode = (userProfile as any)?.studentId || (user?.uid ? `STU-${user.uid.substring(0, 6).toUpperCase()}` : 'STU-9921');
-          const localCert = certSvc.generateCertificate(String(courseId), courseTitle, 'Shaivika Groups Board', userName, studentUid, studentCode, '24 Hours', modules.length || 8);
-          localCert.verificationId = data.certificateId;
-          localCert.completionDate = cert.completionDate;
-          localCert.studentName = cert.studentName;
-          localCert.courseTitle = cert.courseTitle;
-          (localCert as any).googleDriveLink = cert.googleDriveLink;
-          (localCert as any).certificateSource = cert.certificateSource;
-          (localCert as any).templateError = cert.templateError;
-          certSvc.saveExternalCertificate(studentUid, localCert);
-        } catch {}
-        setGeneratedCert(cert);
-        setShowCongrats(true);
-        if (data.templateError) {
-          toast.error('Certificate registered, but PDF generation failed. See details in the certificate window.');
-        } else {
-          toast.success('🎓 Certificate ready!');
-        }
-        return;
+      certService.saveExternalCertificate(studentUid, cert);
+      setGeneratedCert({ ...cert, success: true, certificateId: cert.verificationId });
+      setShowCongrats(true);
+      if (cert.templateError) {
+        toast.error('Certificate registered, but PDF generation failed. See details in the certificate window.');
+      } else {
+        toast.success('🎓 Certificate ready! It is also in your dashboard under Certificates.');
       }
-      // Server refused (e.g. progress not synced yet): tell the student
-      // clearly instead of silently doing nothing / faking a local cert.
-      toast.error(data.error || 'Certificate could not be generated. Please try again in a minute.');
-      return;
-
-    } catch {
-      toast.error('Network error. Certificate could not be generated. Please try again.');
+    } catch (err: any) {
+      // Say why, instead of silently doing nothing / faking a local cert.
+      toast.error(err?.message || 'Certificate could not be generated. Please try again.');
     } finally {
       setIsGeneratingCert(false);
     }
-  }, [isGeneratingCert, user, userProfile, studentUid, courseId, courseTitle, userName, modules]);
+  }, [isGeneratingCert, user, studentUid, courseId, courseTitle, courseDuration, userName, modules, certService]);
 
   // ── Sequential unlock check ────────────────────────────────────────────
   const isLessonUnlocked = useCallback((lessonId: string | number): boolean => {
@@ -1161,7 +1107,7 @@ export const CourseLearningLayout: React.FC<CourseLearningLayoutProps> = ({
       )}
 
       {/* Generating cert overlay */}
-      {showCongrats && isGeneratingCert && (
+      {isGeneratingCert && (
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`rounded-2xl p-8 max-w-sm w-full text-center space-y-4
             ${isNightMode ? 'bg-slate-900 border border-slate-800' : 'bg-white border border-slate-200'}`}>

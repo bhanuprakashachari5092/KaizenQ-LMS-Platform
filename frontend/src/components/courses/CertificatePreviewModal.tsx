@@ -249,7 +249,7 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
           </div>
         )}
         {isOfficial && (
-          <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950" style={{ aspectRatio: '297 / 210' }}>
+          <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950" style={{ aspectRatio: '16 / 9' }}>
             {previewImage ? (
               <img src={previewImage} alt={`KaizenQ certificate ${verificationId} for ${studentName}`} className="absolute inset-0 w-full h-full object-contain bg-white" />
             ) : previewUrl ? (

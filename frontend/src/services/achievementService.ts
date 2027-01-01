@@ -1,4 +1,5 @@
 import { toast } from 'sonner';
+import { isOfficialCertificateId } from '../utils/certificates';
 import { effectiveStreak, kolkataDateKey, recordStreakActivity, type StreakState } from './streak';
 
 export type { StreakState };
@@ -38,6 +39,8 @@ export interface AchievementStats {
 // ================= SERVICE PROVIDERS =================
 
 // 1. CERTIFICATE SERVICE
+// Browser copy of certificates the server issued. The browser never makes one
+// up; ids saved by older versions (SAI-..., MOCK) are ignored.
 export class CertificateService {
   private certKeyPrefix = 'shaivika_user_certificates_';
 
@@ -45,110 +48,23 @@ export class CertificateService {
     const data = localStorage.getItem(`${this.certKeyPrefix}${userId}`);
     if (data) {
       try {
-        return JSON.parse(data);
+        const saved = JSON.parse(data);
+        if (Array.isArray(saved)) return saved.filter((c) => isOfficialCertificateId(c?.verificationId));
       } catch (e) {}
     }
     return [];
   }
 
-  generateCertificate(
-    courseId: string,
-    courseTitle: string,
-    instructorName: string,
-    studentName: string,
-    userId = 'default_student',
-    studentId = 'STU-9921',
-    courseDuration = '24 Hours',
-    modulesCount = 8
-  ): Certificate {
-    const certs = this.getCertificates(userId);
-    const existing = certs.find(c => c.courseId === courseId);
-    if (existing) return existing;
-
-    const hashInput = `${courseId}_${studentName}_${Date.now()}`;
-    const verificationId = 'SAI-' + Array.from(hashInput)
-      .reduce((hash, char) => 0 | (hash * 33 + char.charCodeAt(0)), 5381)
-      .toString(16)
-      .toUpperCase()
-      .substring(0, 8);
-
-    const newCert: Certificate = {
-      id: `cert_${courseId}_${Date.now()}`,
-      courseId,
-      courseTitle,
-      studentName,
-      studentId: studentId || 'STU-' + verificationId.substring(3),
-      instructorName: instructorName || 'Shaivika AI Foundation Faculty',
-      completionDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
-      verificationId,
-      courseDuration,
-      modulesCount,
-      score: 100
-    };
-
-    certs.push(newCert);
-    localStorage.setItem(`${this.certKeyPrefix}${userId}`, JSON.stringify(certs));
-    
-    // Log achievement statistic
-    const statService = new AchievementService();
-    statService.incrementStat('coursesCompleted', 1, userId);
-
-    return newCert;
-  }
-
   saveExternalCertificate(userId: string, cert: Certificate): void {
     const certs = this.getCertificates(userId);
-    const index = certs.findIndex(c => c.courseId === cert.courseId);
+    const index = certs.findIndex(c => c.verificationId === cert.verificationId || c.courseId === cert.courseId);
     if (index >= 0) {
       certs[index] = { ...certs[index], ...cert };
     } else {
       certs.push(cert);
+      new AchievementService().incrementStat('coursesCompleted', 1, userId);
     }
     localStorage.setItem(`${this.certKeyPrefix}${userId}`, JSON.stringify(certs));
-  }
-
-  checkEligibilityAndGenerate(coursesProgress: any[], studentName: string, userId = 'default_student'): Certificate[] {
-    const certs = this.getCertificates(userId);
-    let changed = false;
-
-    coursesProgress.forEach((p) => {
-      // Must be 100% completed
-      if (p.percentage === 100) {
-        const courseIdStr = String(p.course.id);
-        const existing = certs.find(c => c.courseId === courseIdStr);
-        if (!existing) {
-          const hashInput = `${courseIdStr}_${studentName}_${Date.now()}`;
-          const verificationId = 'SAI-' + Math.abs(Array.from(hashInput)
-            .reduce((hash, char) => 0 | (hash * 33 + char.charCodeAt(0)), 5381))
-            .toString(16)
-            .toUpperCase()
-            .substring(0, 8);
-
-          const modulesCount = (p.course.modules && p.course.modules.length) || (p.course.syllabus && p.course.syllabus.length) || 8;
-          const newCert: Certificate = {
-            id: `cert_${courseIdStr}_${Date.now()}`,
-            courseId: courseIdStr,
-            courseTitle: p.course.title,
-            studentName,
-            instructorName: p.course.instructor || 'Shaivika AI Foundation Faculty',
-            completionDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
-            verificationId,
-            modulesCount
-          };
-          certs.push(newCert);
-          changed = true;
-          toast.success(`🎓 Congratulations! You unlocked the Certificate for ${p.course.title}!`);
-        }
-      }
-    });
-
-    if (changed) {
-      localStorage.setItem(`${this.certKeyPrefix}${userId}`, JSON.stringify(certs));
-      const statService = new AchievementService();
-      statService.incrementStat('coursesCompleted', 1, userId);
-    }
-
-    return certs;
   }
 }
 
